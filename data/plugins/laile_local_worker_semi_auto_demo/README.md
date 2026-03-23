@@ -13,10 +13,11 @@ AstrBot 半自动接线 demo 插件，用来在本机 Desktop Worker 抓取到�
 
 - `/wecomdraft health`
 - `/wecomdraft scan [limit]`
+- `/wecomdraft inbox [limit]`
 - `/wecomdraft capture <conversation-id-or-title>`
 - `/wecomdraft pickup <conversation-id-or-title>`
 - `/wecomdraft draft [operator-instruction]`
 - `/wecomdraft send`
 - `/wecomdraft discard`
 
-`send` 只会发送当前 AstrBot 会话最近一次 `draft` 缓存下来的回复草稿，避免直接走自动发送链路。`discard` 只清理草稿，不清理最近一次 `capture` 上下文，便于重新生成。
+`inbox` 会把最近一次未读列表缓存到当前 AstrBot 会话里，随后 `pickup` 可以直接接受序号，不必再手动复制 `conversationId`。`send` 只会发送当前 AstrBot 会话最近一次 `draft` 缓存下来的回复草稿，避免直接走自动发送链路。`discard` 只清理草稿，不清理最近一次 `capture` 上下文，便于重新生成。

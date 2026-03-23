@@ -48,6 +48,41 @@ def get_result_text(event: DummyEvent) -> str:
 
 
 class LocalWorkerSemiAutoCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_inbox_command_caches_scan_results_and_formats_indices(self) -> None:
+        module = load_plugin_module()
+
+        class FakeClient:
+            async def scan_unread_conversations(self, limit=None):
+                self.last_limit = limit
+                return {
+                    "requestId": "req-inbox",
+                    "status": "ok",
+                    "unreadConversations": [
+                        {"conversationId": "conv-001", "name": "客户A"},
+                        {"conversationId": "conv-002", "name": "客户B"},
+                    ],
+                }
+
+        client = FakeClient()
+        commands = module.LocalWorkerSemiAutoCommands(
+            client=client,
+            provider_resolver=lambda _: None,
+        )
+        event = DummyEvent()
+
+        await commands.inbox(event, limit=2)
+
+        self.assertEqual(client.last_limit, 2)
+        self.assertEqual(
+            commands.inbox_cache[event.unified_msg_origin][1]["conversationId"],
+            "conv-002",
+        )
+        text = get_result_text(event)
+        self.assertIn("Local worker inbox", text)
+        self.assertIn("1. 客户A (conv-001)", text)
+        self.assertIn("2. 客户B (conv-002)", text)
+        self.assertIn("/wecomdraft pickup <index-or-conversation-id-or-title>", text)
+
     async def test_pickup_command_captures_and_generates_draft_in_one_step(self) -> None:
         module = load_plugin_module()
 
@@ -89,6 +124,59 @@ class LocalWorkerSemiAutoCommandTests(unittest.IsolatedAsyncioTestCase):
             commands.pending_draft_cache[event.unified_msg_origin].reply_text,
             "您好，我们稍后把价格方案发给您。",
         )
+
+    async def test_pickup_command_resolves_latest_inbox_index(self) -> None:
+        module = load_plugin_module()
+
+        class FakeClient:
+            def __init__(self) -> None:
+                self.captured_targets = []
+
+            async def scan_unread_conversations(self, limit=None):
+                self.last_limit = limit
+                return {
+                    "requestId": "req-inbox",
+                    "status": "ok",
+                    "unreadConversations": [
+                        {"conversationId": "conv-001", "name": "客户A"},
+                        {"conversationId": "conv-002", "name": "客户B"},
+                    ],
+                }
+
+            async def capture_conversation(self, conversation_id):
+                self.captured_targets.append(conversation_id)
+                return {
+                    "requestId": "req-capture",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-123",
+                    "context": {
+                        "messages": [
+                            {"role": "customer", "text": "想了解一下价格"},
+                        ]
+                    },
+                }
+
+        class FakeProvider:
+            async def text_chat(self, **kwargs):
+                self.last_kwargs = kwargs
+                return SimpleNamespace(
+                    completion_text="您好，我们稍后把价格方案发给您。"
+                )
+
+        client = FakeClient()
+        commands = module.LocalWorkerSemiAutoCommands(
+            client=client,
+            provider_resolver=lambda _: FakeProvider(),
+        )
+        event = DummyEvent()
+
+        await commands.inbox(event, limit=2)
+        await commands.pickup(event, "2")
+
+        self.assertEqual(client.captured_targets, ["conv-002"])
+        self.assertIn("draft ready", get_result_text(event))
 
     async def test_draft_command_builds_preview_and_caches_draft(self) -> None:
         module = load_plugin_module()

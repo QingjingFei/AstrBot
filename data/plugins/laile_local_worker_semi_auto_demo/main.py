@@ -46,6 +46,7 @@ class LocalWorkerSemiAutoCommands:
         self._client_factory = client_factory or LocalWorkerClient
         self._provider_resolver = provider_resolver
         self.capture_cache = CaptureSessionCache()
+        self.inbox_cache: dict[str, list[dict[str, Any]]] = {}
         self.capture_payload_cache: dict[str, dict[str, Any]] = {}
         self.pending_draft_cache: dict[str, PendingDraft] = {}
 
@@ -89,6 +90,25 @@ class LocalWorkerSemiAutoCommands:
                 pass
         return provider.__class__.__name__
 
+    def _resolve_pickup_target(self, session_key: str, raw_target: str) -> str:
+        target = raw_target.strip()
+        if not target:
+            return target
+        if not target.isdigit():
+            return target
+
+        inbox = self.inbox_cache.get(session_key) or []
+        index = int(target) - 1
+        if index < 0 or index >= len(inbox):
+            return target
+
+        conversation = inbox[index]
+        return str(
+            conversation.get("conversationId")
+            or conversation.get("name")
+            or target
+        )
+
     async def health(self, event: AstrMessageEvent) -> None:
         try:
             client = self._get_client()
@@ -118,6 +138,39 @@ class LocalWorkerSemiAutoCommands:
             return
 
         self._set_text_result(event, format_scan_result(payload))
+
+    async def inbox(self, event: AstrMessageEvent, limit: int = 10) -> None:
+        try:
+            client = self._get_client()
+        except ValueError as error:
+            self._set_configuration_error(event, error)
+            return
+
+        try:
+            payload = await client.scan_unread_conversations(limit=limit)
+        except LocalWorkerRequestError as error:
+            self._set_request_error(event, error)
+            return
+
+        unread_conversations = payload.get("unreadConversations", [])
+        self.inbox_cache[event.unified_msg_origin] = unread_conversations
+
+        lines = [
+            "Local worker inbox",
+            f"- request_id: {payload.get('requestId', '-')}",
+            f"- status: {payload.get('status', '-')}",
+            f"- count: {len(unread_conversations)}",
+            "- next: /wecomdraft pickup <index-or-conversation-id-or-title>",
+        ]
+
+        if unread_conversations:
+            lines.append("- conversations:")
+            for index, conversation in enumerate(unread_conversations, start=1):
+                lines.append(
+                    f"  {index}. {conversation.get('name') or '-'} ({conversation.get('conversationId') or '-'})"
+                )
+
+        self._set_text_result(event, "\n".join(lines))
 
     async def capture(
         self, event: AstrMessageEvent, conversation_id: GreedyStr
@@ -153,7 +206,11 @@ class LocalWorkerSemiAutoCommands:
         conversation_id: GreedyStr,
         operator_instruction: str = "",
     ) -> None:
-        await self.capture(event, conversation_id)
+        resolved_target = self._resolve_pickup_target(
+            event.unified_msg_origin,
+            conversation_id,
+        )
+        await self.capture(event, resolved_target)
         if event.unified_msg_origin not in self.capture_payload_cache:
             return
         await self.draft(event, operator_instruction)
@@ -282,6 +339,12 @@ class Main(star.Star):
     async def scan(self, event: AstrMessageEvent, limit: int = 10) -> None:
         """读取本地 worker 看到的未读会话。"""
         await self.commands.scan(event, limit)
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @wecomdraft.command("inbox")
+    async def inbox(self, event: AstrMessageEvent, limit: int = 10) -> None:
+        """读取未读会话并缓存为当前会话的 operator inbox。"""
+        await self.commands.inbox(event, limit)
 
     @filter.permission_type(filter.PermissionType.ADMIN)
     @wecomdraft.command("capture")
