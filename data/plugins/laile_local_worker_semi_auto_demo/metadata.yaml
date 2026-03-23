@@ -1,0 +1,5 @@
+name: laile_local_worker_semi_auto_demo
+author: OpenAI Codex
+desc: Human-in-the-loop AstrBot demo for the local Desktop Worker.
+version: 0.1.0
+repo: https://github.com/AstrBotDevs/AstrBot

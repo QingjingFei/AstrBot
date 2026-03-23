@@ -1,0 +1,21 @@
+# laile_local_worker_semi_auto_demo
+
+AstrBot 半自动接线 demo 插件，用来在本机 Desktop Worker 抓取到的企业微信会话上生成待确认回复草稿。
+
+## Environment
+
+- `LAILE_WORKER_URL`
+  - 默认 `http://127.0.0.1:17831`
+- `LAILE_WORKER_TOKEN`
+  - 必填
+
+## Commands
+
+- `/wecomdraft health`
+- `/wecomdraft scan [limit]`
+- `/wecomdraft capture <conversation-id-or-title>`
+- `/wecomdraft draft [operator-instruction]`
+- `/wecomdraft send`
+- `/wecomdraft discard`
+
+`send` 只会发送当前 AstrBot 会话最近一次 `draft` 缓存下来的回复草稿，避免直接走自动发送链路。`discard` 只清理草稿，不清理最近一次 `capture` 上下文，便于重新生成。

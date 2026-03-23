@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+import importlib.util
+import itertools
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+PLUGIN_MAIN_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "data"
+    / "plugins"
+    / "laile_local_worker_semi_auto_demo"
+    / "main.py"
+)
+_MODULE_COUNTER = itertools.count()
+
+
+def load_plugin_module():
+    module_name = f"test_local_worker_semi_auto_demo_{next(_MODULE_COUNTER)}"
+    spec = importlib.util.spec_from_file_location(module_name, PLUGIN_MAIN_PATH)
+    if spec is None or spec.loader is None:
+        raise AssertionError(f"Unable to load plugin module from {PLUGIN_MAIN_PATH}")
+
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+class DummyEvent:
+    def __init__(self, umo: str = "wecom:friend:test-session") -> None:
+        self.unified_msg_origin = umo
+        self._result = None
+
+    def set_result(self, result) -> None:
+        self._result = result
+
+    def get_result(self):
+        return self._result
+
+
+def get_result_text(event: DummyEvent) -> str:
+    result = event.get_result()
+    assert result is not None
+    return result.get_plain_text(with_other_comps_mark=True)
+
+
+class LocalWorkerSemiAutoCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_draft_command_builds_preview_and_caches_draft(self) -> None:
+        module = load_plugin_module()
+
+        class FakeClient:
+            async def capture_conversation(self, conversation_id):
+                return {
+                    "requestId": "req-capture",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-123",
+                    "context": {
+                        "messages": [
+                            {"role": "customer", "text": "想了解一下价格"},
+                        ]
+                    },
+                }
+
+        class FakeProvider:
+            async def text_chat(self, **kwargs):
+                self.last_kwargs = kwargs
+                return SimpleNamespace(
+                    completion_text="您好，我们稍后把价格方案发给您。"
+                )
+
+        provider = FakeProvider()
+        commands = module.LocalWorkerSemiAutoCommands(
+            client=FakeClient(),
+            provider_resolver=lambda _: provider,
+        )
+        event = DummyEvent()
+
+        await commands.capture(event, "客户A")
+        await commands.draft(event, "")
+
+        self.assertIn("draft ready", get_result_text(event))
+        self.assertIn("您好，我们稍后把价格方案发给您。", get_result_text(event))
+        pending_draft = commands.pending_draft_cache[event.unified_msg_origin]
+        self.assertEqual(pending_draft.reply_text, "您好，我们稍后把价格方案发给您。")
+
+    async def test_send_command_requires_pending_draft(self) -> None:
+        module = load_plugin_module()
+        commands = module.LocalWorkerSemiAutoCommands(
+            client=object(),
+            provider_resolver=lambda _: None,
+        )
+        event = DummyEvent()
+
+        await commands.send(event)
+
+        self.assertIn("draft", get_result_text(event))
+
+    async def test_send_command_uses_cached_draft_and_clears_it(self) -> None:
+        module = load_plugin_module()
+
+        class FakeClient:
+            def __init__(self) -> None:
+                self.reply_calls = []
+
+            async def capture_conversation(self, conversation_id):
+                return {
+                    "requestId": "req-capture",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-123",
+                    "context": {
+                        "messages": [
+                            {"role": "customer", "text": "想了解一下价格"},
+                        ]
+                    },
+                }
+
+            async def reply_in_conversation(
+                self,
+                *,
+                conversation_id,
+                reply_text,
+                expected_context_token,
+            ):
+                self.reply_calls.append(
+                    {
+                        "conversation_id": conversation_id,
+                        "reply_text": reply_text,
+                        "expected_context_token": expected_context_token,
+                    }
+                )
+                return {
+                    "requestId": "req-reply",
+                    "status": "sent",
+                    "conversationId": conversation_id,
+                }
+
+        class FakeProvider:
+            async def text_chat(self, **kwargs):
+                self.last_kwargs = kwargs
+                return SimpleNamespace(
+                    completion_text="您好，我们稍后把价格方案发给您。"
+                )
+
+        client = FakeClient()
+        commands = module.LocalWorkerSemiAutoCommands(
+            client=client,
+            provider_resolver=lambda _: FakeProvider(),
+        )
+        event = DummyEvent()
+
+        await commands.capture(event, "客户A")
+        await commands.draft(event, "")
+        await commands.send(event)
+
+        self.assertEqual(
+            client.reply_calls,
+            [
+                {
+                    "conversation_id": "客户A",
+                    "reply_text": "您好，我们稍后把价格方案发给您。",
+                    "expected_context_token": "ctx-123",
+                }
+            ],
+        )
+        self.assertNotIn(event.unified_msg_origin, commands.pending_draft_cache)
+        self.assertIn("reply finished", get_result_text(event))
