@@ -48,6 +48,48 @@ def get_result_text(event: DummyEvent) -> str:
 
 
 class LocalWorkerSemiAutoCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pickup_command_captures_and_generates_draft_in_one_step(self) -> None:
+        module = load_plugin_module()
+
+        class FakeClient:
+            async def capture_conversation(self, conversation_id):
+                return {
+                    "requestId": "req-capture",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-123",
+                    "context": {
+                        "messages": [
+                            {"role": "customer", "text": "想了解一下价格"},
+                        ]
+                    },
+                }
+
+        class FakeProvider:
+            async def text_chat(self, **kwargs):
+                self.last_kwargs = kwargs
+                return SimpleNamespace(
+                    completion_text="您好，我们稍后把价格方案发给您。"
+                )
+
+        provider = FakeProvider()
+        commands = module.LocalWorkerSemiAutoCommands(
+            client=FakeClient(),
+            provider_resolver=lambda _: provider,
+        )
+        event = DummyEvent()
+
+        await commands.pickup(event, "客户A")
+
+        self.assertIn("draft ready", get_result_text(event))
+        self.assertIn("您好，我们稍后把价格方案发给您。", get_result_text(event))
+        self.assertIn(event.unified_msg_origin, commands.capture_payload_cache)
+        self.assertEqual(
+            commands.pending_draft_cache[event.unified_msg_origin].reply_text,
+            "您好，我们稍后把价格方案发给您。",
+        )
+
     async def test_draft_command_builds_preview_and_caches_draft(self) -> None:
         module = load_plugin_module()
 

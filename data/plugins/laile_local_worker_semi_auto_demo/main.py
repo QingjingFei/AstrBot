@@ -147,6 +147,17 @@ class LocalWorkerSemiAutoCommands:
         self.pending_draft_cache.pop(session_key, None)
         self._set_text_result(event, format_capture_result(payload))
 
+    async def pickup(
+        self,
+        event: AstrMessageEvent,
+        conversation_id: GreedyStr,
+        operator_instruction: str = "",
+    ) -> None:
+        await self.capture(event, conversation_id)
+        if event.unified_msg_origin not in self.capture_payload_cache:
+            return
+        await self.draft(event, operator_instruction)
+
     async def draft(
         self, event: AstrMessageEvent, operator_instruction: GreedyStr = ""
     ) -> None:
@@ -279,6 +290,14 @@ class Main(star.Star):
     ) -> None:
         """打开并抓取一个企业微信会话上下文。"""
         await self.commands.capture(event, conversation_id)
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @wecomdraft.command("pickup")
+    async def pickup(
+        self, event: AstrMessageEvent, conversation_id: GreedyStr
+    ) -> None:
+        """一步完成 capture 并生成待确认草稿。"""
+        await self.commands.pickup(event, conversation_id)
 
     @filter.permission_type(filter.PermissionType.ADMIN)
     @wecomdraft.command("draft")

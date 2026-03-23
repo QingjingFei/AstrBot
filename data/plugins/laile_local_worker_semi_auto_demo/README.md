@@ -14,6 +14,7 @@ AstrBot 半自动接线 demo 插件，用来在本机 Desktop Worker 抓取到�
 - `/wecomdraft health`
 - `/wecomdraft scan [limit]`
 - `/wecomdraft capture <conversation-id-or-title>`
+- `/wecomdraft pickup <conversation-id-or-title>`
 - `/wecomdraft draft [operator-instruction]`
 - `/wecomdraft send`
 - `/wecomdraft discard`
