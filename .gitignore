@@ -20,6 +20,14 @@ cookies.json
 data_v2.db
 data_v3.db
 data
+!data/
+data/*
+!data/plugins/
+data/plugins/*
+!data/plugins/laile_local_worker_demo/
+!data/plugins/laile_local_worker_demo/**
+data/plugins/laile_local_worker_demo/__pycache__/
+data/plugins/laile_local_worker_demo/*.pyc
 configs/session
 configs/config.yaml
 cmd_config.json
@@ -62,4 +70,3 @@ GenieData/
 .opencode/
 .kilocode/
 .worktrees/
-
