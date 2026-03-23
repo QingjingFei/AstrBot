@@ -48,6 +48,60 @@ def get_result_text(event: DummyEvent) -> str:
 
 
 class LocalWorkerSemiAutoCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_peek_command_resolves_inbox_index_without_mutating_caches(self) -> None:
+        module = load_plugin_module()
+
+        class FakeClient:
+            def __init__(self) -> None:
+                self.captured_targets = []
+
+            async def scan_unread_conversations(self, limit=None):
+                self.last_limit = limit
+                return {
+                    "requestId": "req-inbox",
+                    "status": "ok",
+                    "unreadConversations": [
+                        {"conversationId": "conv-001", "name": "客户A"},
+                        {"conversationId": "conv-002", "name": "客户B"},
+                    ],
+                }
+
+            async def capture_conversation(self, conversation_id):
+                self.captured_targets.append(conversation_id)
+                return {
+                    "requestId": "req-peek",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-peek",
+                    "context": {
+                        "messages": [
+                            {"role": "customer", "text": "第一条消息"},
+                            {"role": "customer", "text": "第二条消息"},
+                        ]
+                    },
+                }
+
+        client = FakeClient()
+        commands = module.LocalWorkerSemiAutoCommands(
+            client=client,
+            provider_resolver=lambda _: None,
+        )
+        event = DummyEvent()
+
+        await commands.inbox(event, limit=2)
+        await commands.peek(event, "2")
+
+        self.assertEqual(client.captured_targets, ["conv-002"])
+        self.assertNotIn(event.unified_msg_origin, commands.capture_payload_cache)
+        self.assertNotIn(event.unified_msg_origin, commands.pending_draft_cache)
+        self.assertNotIn(event.unified_msg_origin, commands.capture_cache)
+        text = get_result_text(event)
+        self.assertIn("Local worker peek", text)
+        self.assertIn("conv-002", text)
+        self.assertIn("第二条消息", text)
+        self.assertIn("/wecomdraft pickup <index-or-conversation-id-or-title>", text)
+
     async def test_inbox_command_caches_scan_results_and_formats_indices(self) -> None:
         module = load_plugin_module()
 

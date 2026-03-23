@@ -109,6 +109,31 @@ class LocalWorkerSemiAutoCommands:
             or target
         )
 
+    def _format_peek_result(self, payload: dict[str, Any]) -> str:
+        messages = payload.get("context", {}).get("messages", [])
+        preview_messages = messages[-3:] if messages else []
+
+        lines = [
+            "Local worker peek",
+            f"- request_id: {payload.get('requestId', '-')}",
+            f"- status: {payload.get('status', '-')}",
+            f"- conversation_id: {payload.get('conversationId', '-')}",
+            f"- context_token: {payload.get('contextToken', '-')}",
+            f"- message_count: {len(messages)}",
+            "- next: /wecomdraft pickup <index-or-conversation-id-or-title>",
+        ]
+
+        if preview_messages:
+            lines.append("- recent_messages:")
+            for message in preview_messages:
+                role = str(message.get("role") or "unknown").strip() or "unknown"
+                text = (
+                    str(message.get("text") or "").strip() or "[non-text message]"
+                )
+                lines.append(f"  - {role}: {text}")
+
+        return "\n".join(lines)
+
     async def health(self, event: AstrMessageEvent) -> None:
         try:
             client = self._get_client()
@@ -171,6 +196,35 @@ class LocalWorkerSemiAutoCommands:
                 )
 
         self._set_text_result(event, "\n".join(lines))
+
+    async def peek(
+        self, event: AstrMessageEvent, conversation_id: GreedyStr
+    ) -> None:
+        if not conversation_id.strip():
+            self._set_text_result(
+                event,
+                "用法: /wecomdraft peek <index-or-conversation-id-or-title>",
+            )
+            return
+
+        try:
+            client = self._get_client()
+        except ValueError as error:
+            self._set_configuration_error(event, error)
+            return
+
+        resolved_target = self._resolve_pickup_target(
+            event.unified_msg_origin,
+            conversation_id,
+        )
+
+        try:
+            payload = await client.capture_conversation(resolved_target)
+        except LocalWorkerRequestError as error:
+            self._set_request_error(event, error)
+            return
+
+        self._set_text_result(event, self._format_peek_result(payload))
 
     async def capture(
         self, event: AstrMessageEvent, conversation_id: GreedyStr
@@ -353,6 +407,14 @@ class Main(star.Star):
     ) -> None:
         """打开并抓取一个企业微信会话上下文。"""
         await self.commands.capture(event, conversation_id)
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @wecomdraft.command("peek")
+    async def peek(
+        self, event: AstrMessageEvent, conversation_id: GreedyStr
+    ) -> None:
+        """只读预览一个会话的最近消息，不生成草稿。"""
+        await self.commands.peek(event, conversation_id)
 
     @filter.permission_type(filter.PermissionType.ADMIN)
     @wecomdraft.command("pickup")
