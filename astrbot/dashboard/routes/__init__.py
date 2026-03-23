@@ -21,6 +21,7 @@ from .static_file import StaticFileRoute
 from .subagent import SubAgentRoute
 from .tools import ToolsRoute
 from .update import UpdateRoute
+from .wecom_local_worker_semi_auto import WecomLocalWorkerSemiAutoRoute
 
 __all__ = [
     "ApiKeyRoute",
@@ -44,6 +45,7 @@ __all__ = [
     "StaticFileRoute",
     "SubAgentRoute",
     "ToolsRoute",
+    "WecomLocalWorkerSemiAutoRoute",
     "SkillsRoute",
     "UpdateRoute",
 ]

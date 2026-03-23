@@ -1,4 +1,5 @@
 from .client import LocalWorkerClient, LocalWorkerRequestError
+from .drafting import generate_reply_draft, normalize_draft_text
 from .result_mapper import (
     build_local_worker_configuration_error_result,
     build_local_worker_request_error_result,
@@ -33,4 +34,6 @@ __all__ = [
     "format_health_result",
     "format_reply_result",
     "format_scan_result",
+    "generate_reply_draft",
+    "normalize_draft_text",
 ]

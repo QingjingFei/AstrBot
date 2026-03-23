@@ -1,0 +1,334 @@
+from __future__ import annotations
+
+from typing import Any
+
+from quart import g, request
+
+from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
+from astrbot.core.platform.sources.wecom.local_worker import (
+    LocalWorkerRequestError,
+    LocalWorkerSemiAutoSessionService,
+    PendingDraft,
+    SemiAutoSessionError,
+    generate_reply_draft,
+)
+from astrbot.core.provider.entities import ProviderType
+
+from .route import Response, Route, RouteContext
+
+
+class WecomLocalWorkerSemiAutoRoute(Route):
+    def __init__(
+        self,
+        context: RouteContext,
+        core_lifecycle: AstrBotCoreLifecycle | Any,
+        *,
+        service: LocalWorkerSemiAutoSessionService | None = None,
+    ) -> None:
+        super().__init__(context)
+        self.core_lifecycle = core_lifecycle
+        self.service = service or LocalWorkerSemiAutoSessionService(
+            draft_generator=generate_reply_draft
+        )
+        self.routes = {
+            "/wecom/local-worker/semi-auto/state": ("GET", self.get_state),
+            "/wecom/local-worker/semi-auto/health": ("POST", self.health),
+            "/wecom/local-worker/semi-auto/inbox": ("POST", self.inbox),
+            "/wecom/local-worker/semi-auto/peek": ("POST", self.peek),
+            "/wecom/local-worker/semi-auto/capture": ("POST", self.capture),
+            "/wecom/local-worker/semi-auto/pickup": ("POST", self.pickup),
+            "/wecom/local-worker/semi-auto/draft": ("POST", self.draft),
+            "/wecom/local-worker/semi-auto/edit": ("POST", self.edit),
+            "/wecom/local-worker/semi-auto/send": ("POST", self.send),
+            "/wecom/local-worker/semi-auto/discard": ("POST", self.discard),
+        }
+        self.register_routes()
+
+    @staticmethod
+    def _serialize_pending_draft(pending_draft: PendingDraft | None) -> dict | None:
+        if pending_draft is None:
+            return None
+        return {
+            "conversation_id": pending_draft.conversation_id,
+            "context_token": pending_draft.context_token,
+            "reply_text": pending_draft.reply_text,
+        }
+
+    @staticmethod
+    def _build_peek_preview(payload: dict[str, Any]) -> dict[str, Any]:
+        messages = payload.get("context", {}).get("messages", [])
+        return {
+            "conversation_id": payload.get("conversationId"),
+            "context_token": payload.get("contextToken"),
+            "message_count": len(messages),
+            "recent_messages": messages[-3:],
+        }
+
+    def _resolve_session_key(self, payload: dict[str, Any] | None = None) -> str:
+        raw_payload = payload or {}
+        raw_key = raw_payload.get("session_key")
+        session_key = str(raw_key).strip() if raw_key is not None else ""
+        if session_key:
+            return session_key
+        username = getattr(g, "username", "dashboard")
+        return f"dashboard:wecom-local-worker:{username}"
+
+    async def _resolve_provider(
+        self,
+        payload: dict[str, Any] | None = None,
+    ) -> tuple[Any | None, str | None]:
+        raw_payload = payload or {}
+        raw_provider_id = raw_payload.get("provider_id")
+        provider_id = (
+            str(raw_provider_id).strip() if raw_provider_id is not None else ""
+        )
+        provider_manager = self.core_lifecycle.provider_manager
+        if provider_id:
+            provider = await provider_manager.get_provider_by_id(provider_id)
+            if provider is None:
+                return None, f"provider_id not found: {provider_id}"
+            return provider, None
+
+        provider = provider_manager.get_using_provider(ProviderType.CHAT_COMPLETION)
+        if provider is None:
+            return (
+                None,
+                "当前会话没有可用的对话模型 provider，请先在 AstrBot 中配置 Chat Completion provider。",
+            )
+        return provider, None
+
+    def _build_state(self, session_key: str) -> dict[str, Any]:
+        capture_session = self.service.capture_cache.get(session_key)
+        capture_payload = self.service.capture_payload_cache.get(session_key)
+        pending_draft = self.service.pending_draft_cache.get(session_key)
+        return {
+            "session_key": session_key,
+            "inbox": self.service.inbox_cache.get(session_key) or [],
+            "capture": (
+                capture_session.to_legacy_dict()
+                if capture_session is not None
+                else None
+            ),
+            "capture_payload": capture_payload,
+            "pending_draft": self._serialize_pending_draft(pending_draft),
+        }
+
+    @staticmethod
+    def _ok(
+        *,
+        action: str,
+        state: dict[str, Any],
+        worker: dict[str, Any] | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        data: dict[str, Any] = {"action": action, "state": state}
+        if worker is not None:
+            data["worker"] = worker
+        if extra:
+            data.update(extra)
+        return Response().ok(data).__dict__
+
+    @staticmethod
+    def _error(message: str, *, data: dict[str, Any] | None = None) -> dict[str, Any]:
+        resp = Response().error(message)
+        if data is not None:
+            resp.data = data
+        return resp.__dict__
+
+    @staticmethod
+    def _request_error(error: LocalWorkerRequestError) -> dict[str, Any]:
+        return WecomLocalWorkerSemiAutoRoute._error(
+            f"Local worker request failed: {error.reason}",
+            data={
+                "status_code": error.status_code,
+                "reason": error.reason,
+                "request_id": error.request_id,
+                "payload": error.payload,
+            },
+        )
+
+    async def get_state(self):
+        session_key = self._resolve_session_key()
+        return Response().ok({"state": self._build_state(session_key)}).__dict__
+
+    async def health(self):
+        session_key = self._resolve_session_key(
+            await request.get_json(silent=True) or {}
+        )
+        try:
+            payload = await self.service.health()
+        except ValueError as error:
+            return self._error(str(error))
+        except LocalWorkerRequestError as error:
+            return self._request_error(error)
+        return self._ok(
+            action="health",
+            state=self._build_state(session_key),
+            worker=payload,
+        )
+
+    async def inbox(self):
+        payload = await request.get_json(silent=True) or {}
+        session_key = self._resolve_session_key(payload)
+        limit = int(payload.get("limit", 10))
+        try:
+            worker_payload = await self.service.load_inbox(session_key, limit=limit)
+        except ValueError as error:
+            return self._error(str(error))
+        except LocalWorkerRequestError as error:
+            return self._request_error(error)
+        return self._ok(
+            action="inbox",
+            state=self._build_state(session_key),
+            worker=worker_payload,
+        )
+
+    async def peek(self):
+        payload = await request.get_json(silent=True) or {}
+        session_key = self._resolve_session_key(payload)
+        target = str(
+            payload.get("target") or payload.get("conversation_id") or ""
+        ).strip()
+        if not target:
+            return self._error("Missing key: target")
+        try:
+            worker_payload = await self.service.peek(session_key, target)
+        except ValueError as error:
+            return self._error(str(error))
+        except LocalWorkerRequestError as error:
+            return self._request_error(error)
+        return self._ok(
+            action="peek",
+            state=self._build_state(session_key),
+            worker=worker_payload,
+            extra={"preview": self._build_peek_preview(worker_payload)},
+        )
+
+    async def capture(self):
+        payload = await request.get_json(silent=True) or {}
+        session_key = self._resolve_session_key(payload)
+        conversation_id = str(payload.get("conversation_id") or "").strip()
+        if not conversation_id:
+            return self._error("Missing key: conversation_id")
+        try:
+            worker_payload = await self.service.capture(session_key, conversation_id)
+        except ValueError as error:
+            return self._error(str(error))
+        except LocalWorkerRequestError as error:
+            return self._request_error(error)
+        return self._ok(
+            action="capture",
+            state=self._build_state(session_key),
+            worker=worker_payload,
+        )
+
+    async def pickup(self):
+        payload = await request.get_json(silent=True) or {}
+        session_key = self._resolve_session_key(payload)
+        target = str(
+            payload.get("target") or payload.get("conversation_id") or ""
+        ).strip()
+        if not target:
+            return self._error("Missing key: target")
+
+        provider, provider_error = await self._resolve_provider(payload)
+        if provider_error:
+            return self._error(provider_error)
+
+        try:
+            pending_draft = await self.service.pickup(
+                session_key,
+                target,
+                provider=provider,
+                operator_instruction=str(payload.get("operator_instruction") or ""),
+            )
+        except ValueError as error:
+            return self._error(str(error))
+        except LocalWorkerRequestError as error:
+            return self._request_error(error)
+        except SemiAutoSessionError as error:
+            return self._error(str(error))
+        except Exception as error:
+            return self._error(
+                f"Local worker semi-auto draft 生成失败。\n- error: {error}"
+            )
+
+        return self._ok(
+            action="pickup",
+            state=self._build_state(session_key),
+            extra={"pending_draft": self._serialize_pending_draft(pending_draft)},
+        )
+
+    async def draft(self):
+        payload = await request.get_json(silent=True) or {}
+        session_key = self._resolve_session_key(payload)
+        provider, provider_error = await self._resolve_provider(payload)
+        if provider_error:
+            return self._error(provider_error)
+
+        try:
+            pending_draft = await self.service.draft(
+                session_key,
+                provider=provider,
+                operator_instruction=str(payload.get("operator_instruction") or ""),
+            )
+        except SemiAutoSessionError as error:
+            return self._error(str(error))
+        except Exception as error:
+            return self._error(
+                f"Local worker semi-auto draft 生成失败。\n- error: {error}"
+            )
+
+        return self._ok(
+            action="draft",
+            state=self._build_state(session_key),
+            extra={"pending_draft": self._serialize_pending_draft(pending_draft)},
+        )
+
+    async def edit(self):
+        payload = await request.get_json(silent=True) or {}
+        session_key = self._resolve_session_key(payload)
+        reply_text = str(payload.get("reply_text") or "").strip()
+        if not reply_text:
+            return self._error("Missing key: reply_text")
+
+        try:
+            pending_draft = self.service.edit(session_key, reply_text)
+        except SemiAutoSessionError as error:
+            return self._error(str(error))
+
+        return self._ok(
+            action="edit",
+            state=self._build_state(session_key),
+            extra={"pending_draft": self._serialize_pending_draft(pending_draft)},
+        )
+
+    async def send(self):
+        payload = await request.get_json(silent=True) or {}
+        session_key = self._resolve_session_key(payload)
+        try:
+            worker_payload = await self.service.send(session_key)
+        except ValueError as error:
+            return self._error(str(error))
+        except LocalWorkerRequestError as error:
+            return self._request_error(error)
+        except SemiAutoSessionError as error:
+            return self._error(str(error))
+        return self._ok(
+            action="send",
+            state=self._build_state(session_key),
+            worker=worker_payload,
+        )
+
+    async def discard(self):
+        payload = await request.get_json(silent=True) or {}
+        session_key = self._resolve_session_key(payload)
+        try:
+            discarded = self.service.discard(session_key)
+        except SemiAutoSessionError as error:
+            return self._error(str(error))
+        return self._ok(
+            action="discard",
+            state=self._build_state(session_key),
+            extra={"discarded_draft": self._serialize_pending_draft(discarded)},
+        )

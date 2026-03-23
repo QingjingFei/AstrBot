@@ -16,12 +16,10 @@ from astrbot.core.platform.sources.wecom.local_worker import (
     format_health_result,
     format_reply_result,
     format_scan_result,
+    generate_reply_draft,
 )
 from astrbot.core.provider.provider import Provider
 from astrbot.core.star.filter.command import GreedyStr
-from data.plugins.laile_local_worker_semi_auto_demo.drafting import (
-    generate_reply_draft,
-)
 
 
 class LocalWorkerSemiAutoCommands:
