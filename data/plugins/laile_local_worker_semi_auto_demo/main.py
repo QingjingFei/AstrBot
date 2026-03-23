@@ -104,9 +104,7 @@ class LocalWorkerSemiAutoCommands:
 
         conversation = inbox[index]
         return str(
-            conversation.get("conversationId")
-            or conversation.get("name")
-            or target
+            conversation.get("conversationId") or conversation.get("name") or target
         )
 
     def _format_peek_result(self, payload: dict[str, Any]) -> str:
@@ -127,9 +125,7 @@ class LocalWorkerSemiAutoCommands:
             lines.append("- recent_messages:")
             for message in preview_messages:
                 role = str(message.get("role") or "unknown").strip() or "unknown"
-                text = (
-                    str(message.get("text") or "").strip() or "[non-text message]"
-                )
+                text = str(message.get("text") or "").strip() or "[non-text message]"
                 lines.append(f"  - {role}: {text}")
 
         return "\n".join(lines)
@@ -197,9 +193,7 @@ class LocalWorkerSemiAutoCommands:
 
         self._set_text_result(event, "\n".join(lines))
 
-    async def peek(
-        self, event: AstrMessageEvent, conversation_id: GreedyStr
-    ) -> None:
+    async def peek(self, event: AstrMessageEvent, conversation_id: GreedyStr) -> None:
         if not conversation_id.strip():
             self._set_text_result(
                 event,
@@ -299,8 +293,7 @@ class LocalWorkerSemiAutoCommands:
         except Exception as error:
             self._set_text_result(
                 event,
-                "Local worker semi-auto draft 生成失败。\n"
-                f"- error: {error}",
+                f"Local worker semi-auto draft 生成失败。\n- error: {error}",
             )
             return
 
@@ -316,6 +309,34 @@ class LocalWorkerSemiAutoCommands:
             f"- conversation_id: {capture_session.conversation_id or '-'}",
             f"- context_token: {capture_session.context_token or '-'}",
             f"- draft: {reply_text}",
+            "- next: /wecomdraft send | /wecomdraft discard",
+        ]
+        self._set_text_result(event, "\n".join(lines))
+
+    async def edit(self, event: AstrMessageEvent, reply_text: GreedyStr) -> None:
+        session_key = event.unified_msg_origin
+        pending_draft = self.pending_draft_cache.get(session_key)
+        if pending_draft is None:
+            self._set_text_result(
+                event,
+                "当前会话没有待编辑的 draft，请先运行 /wecomdraft draft。",
+            )
+            return
+
+        edited_reply_text = reply_text.strip()
+        if not edited_reply_text:
+            self._set_text_result(
+                event,
+                "用法: /wecomdraft edit <message-text>",
+            )
+            return
+
+        pending_draft.reply_text = edited_reply_text
+        lines = [
+            "Local worker draft edited",
+            f"- conversation_id: {pending_draft.conversation_id or '-'}",
+            f"- context_token: {pending_draft.context_token or '-'}",
+            f"- draft: {pending_draft.reply_text}",
             "- next: /wecomdraft send | /wecomdraft discard",
         ]
         self._set_text_result(event, "\n".join(lines))
@@ -410,17 +431,13 @@ class Main(star.Star):
 
     @filter.permission_type(filter.PermissionType.ADMIN)
     @wecomdraft.command("peek")
-    async def peek(
-        self, event: AstrMessageEvent, conversation_id: GreedyStr
-    ) -> None:
+    async def peek(self, event: AstrMessageEvent, conversation_id: GreedyStr) -> None:
         """只读预览一个会话的最近消息，不生成草稿。"""
         await self.commands.peek(event, conversation_id)
 
     @filter.permission_type(filter.PermissionType.ADMIN)
     @wecomdraft.command("pickup")
-    async def pickup(
-        self, event: AstrMessageEvent, conversation_id: GreedyStr
-    ) -> None:
+    async def pickup(self, event: AstrMessageEvent, conversation_id: GreedyStr) -> None:
         """一步完成 capture 并生成待确认草稿。"""
         await self.commands.pickup(event, conversation_id)
 
@@ -431,6 +448,12 @@ class Main(star.Star):
     ) -> None:
         """基于最近一次 capture 生成待确认的回复草稿。"""
         await self.commands.draft(event, operator_instruction)
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @wecomdraft.command("edit")
+    async def edit(self, event: AstrMessageEvent, reply_text: GreedyStr) -> None:
+        """人工改写当前会话最近一次生成的草稿。"""
+        await self.commands.edit(event, reply_text)
 
     @filter.permission_type(filter.PermissionType.ADMIN)
     @wecomdraft.command("send")

@@ -48,7 +48,38 @@ def get_result_text(event: DummyEvent) -> str:
 
 
 class LocalWorkerSemiAutoCommandTests(unittest.IsolatedAsyncioTestCase):
-    async def test_peek_command_resolves_inbox_index_without_mutating_caches(self) -> None:
+    async def test_edit_command_requires_non_empty_message_text(self) -> None:
+        module = load_plugin_module()
+        commands = module.LocalWorkerSemiAutoCommands(
+            client=object(),
+            provider_resolver=lambda _: None,
+        )
+        event = DummyEvent()
+        commands.pending_draft_cache[event.unified_msg_origin] = module.PendingDraft(
+            conversation_id="conv-001",
+            context_token="ctx-001",
+            reply_text="原始草稿",
+        )
+
+        await commands.edit(event, "   ")
+
+        self.assertIn("用法", get_result_text(event))
+
+    async def test_edit_command_requires_pending_draft(self) -> None:
+        module = load_plugin_module()
+        commands = module.LocalWorkerSemiAutoCommands(
+            client=object(),
+            provider_resolver=lambda _: None,
+        )
+        event = DummyEvent()
+
+        await commands.edit(event, "请先看这个版本")
+
+        self.assertIn("draft", get_result_text(event))
+
+    async def test_peek_command_resolves_inbox_index_without_mutating_caches(
+        self,
+    ) -> None:
         module = load_plugin_module()
 
         class FakeClient:
@@ -137,7 +168,9 @@ class LocalWorkerSemiAutoCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("2. 客户B (conv-002)", text)
         self.assertIn("/wecomdraft pickup <index-or-conversation-id-or-title>", text)
 
-    async def test_pickup_command_captures_and_generates_draft_in_one_step(self) -> None:
+    async def test_pickup_command_captures_and_generates_draft_in_one_step(
+        self,
+    ) -> None:
         module = load_plugin_module()
 
         class FakeClient:
@@ -283,6 +316,77 @@ class LocalWorkerSemiAutoCommandTests(unittest.IsolatedAsyncioTestCase):
         await commands.send(event)
 
         self.assertIn("draft", get_result_text(event))
+
+    async def test_edit_command_overrides_pending_draft_before_send(self) -> None:
+        module = load_plugin_module()
+
+        class FakeClient:
+            def __init__(self) -> None:
+                self.reply_calls = []
+
+            async def capture_conversation(self, conversation_id):
+                return {
+                    "requestId": "req-capture",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-123",
+                    "context": {
+                        "messages": [
+                            {"role": "customer", "text": "想了解一下价格"},
+                        ]
+                    },
+                }
+
+            async def reply_in_conversation(
+                self,
+                *,
+                conversation_id,
+                reply_text,
+                expected_context_token,
+            ):
+                self.reply_calls.append(
+                    {
+                        "conversation_id": conversation_id,
+                        "reply_text": reply_text,
+                        "expected_context_token": expected_context_token,
+                    }
+                )
+                return {
+                    "requestId": "req-reply",
+                    "status": "sent",
+                    "conversationId": conversation_id,
+                }
+
+        class FakeProvider:
+            async def text_chat(self, **kwargs):
+                self.last_kwargs = kwargs
+                return SimpleNamespace(
+                    completion_text="您好，我们稍后把价格方案发给您。"
+                )
+
+        client = FakeClient()
+        commands = module.LocalWorkerSemiAutoCommands(
+            client=client,
+            provider_resolver=lambda _: FakeProvider(),
+        )
+        event = DummyEvent()
+
+        await commands.capture(event, "客户A")
+        await commands.draft(event, "")
+        await commands.edit(event, "您好，这是人工修改后的版本。")
+        await commands.send(event)
+
+        self.assertEqual(
+            client.reply_calls,
+            [
+                {
+                    "conversation_id": "客户A",
+                    "reply_text": "您好，这是人工修改后的版本。",
+                    "expected_context_token": "ctx-123",
+                }
+            ],
+        )
 
     async def test_send_command_uses_cached_draft_and_clears_it(self) -> None:
         module = load_plugin_module()
