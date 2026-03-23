@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+import importlib
+import unittest
+
+
+def load_service_module():
+    try:
+        return importlib.import_module(
+            "astrbot.core.platform.sources.wecom.local_worker.semi_auto_service"
+        )
+    except ModuleNotFoundError:
+        return None
+
+
+class LocalWorkerSemiAutoSessionServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_load_inbox_and_peek_keep_capture_state_untouched(self) -> None:
+        module = load_service_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        class FakeClient:
+            def __init__(self) -> None:
+                self.captured_targets = []
+
+            async def scan_unread_conversations(self, limit=None):
+                self.last_limit = limit
+                return {
+                    "requestId": "req-inbox",
+                    "status": "ok",
+                    "unreadConversations": [
+                        {"conversationId": "conv-001", "name": "客户A"},
+                        {"conversationId": "conv-002", "name": "客户B"},
+                    ],
+                }
+
+            async def capture_conversation(self, conversation_id):
+                self.captured_targets.append(conversation_id)
+                return {
+                    "requestId": "req-peek",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-peek",
+                    "context": {"messages": [{"role": "customer", "text": "你好"}]},
+                }
+
+        async def fake_draft_generator(payload, *, provider, operator_instruction=""):
+            del payload, provider, operator_instruction
+            return "unused"
+
+        client = FakeClient()
+        service = module.LocalWorkerSemiAutoSessionService(
+            client=client,
+            draft_generator=fake_draft_generator,
+        )
+
+        inbox_payload = await service.load_inbox("session-1", limit=2)
+        peek_payload = await service.peek("session-1", "2")
+
+        self.assertEqual(client.last_limit, 2)
+        self.assertEqual(client.captured_targets, ["conv-002"])
+        self.assertEqual(
+            inbox_payload["unreadConversations"][1]["conversationId"],
+            "conv-002",
+        )
+        self.assertEqual(peek_payload["conversationId"], "conv-002")
+        self.assertNotIn("session-1", service.capture_cache)
+        self.assertNotIn("session-1", service.capture_payload_cache)
+        self.assertNotIn("session-1", service.pending_draft_cache)
+
+    async def test_draft_requires_cached_capture_context(self) -> None:
+        module = load_service_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        async def fake_draft_generator(payload, *, provider, operator_instruction=""):
+            del payload, provider, operator_instruction
+            return "unused"
+
+        service = module.LocalWorkerSemiAutoSessionService(
+            client=object(),
+            draft_generator=fake_draft_generator,
+        )
+
+        with self.assertRaises(module.SemiAutoSessionError) as ctx:
+            await service.draft("session-1", provider=object())
+
+        self.assertIn("capture", str(ctx.exception))
+
+    async def test_capture_draft_edit_and_send_round_trip(self) -> None:
+        module = load_service_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        class FakeClient:
+            def __init__(self) -> None:
+                self.reply_calls = []
+
+            async def capture_conversation(self, conversation_id):
+                return {
+                    "requestId": "req-capture",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-123",
+                    "context": {
+                        "messages": [
+                            {"role": "customer", "text": "想了解一下价格"},
+                        ]
+                    },
+                }
+
+            async def reply_in_conversation(
+                self,
+                *,
+                conversation_id,
+                reply_text,
+                expected_context_token,
+            ):
+                self.reply_calls.append(
+                    {
+                        "conversation_id": conversation_id,
+                        "reply_text": reply_text,
+                        "expected_context_token": expected_context_token,
+                    }
+                )
+                return {
+                    "requestId": "req-reply",
+                    "status": "sent",
+                    "conversationId": conversation_id,
+                }
+
+        draft_calls = []
+
+        async def fake_draft_generator(payload, *, provider, operator_instruction=""):
+            draft_calls.append(
+                {
+                    "conversation_id": payload.get("conversationId"),
+                    "provider": provider,
+                    "operator_instruction": operator_instruction,
+                }
+            )
+            return "您好，我们稍后把价格方案发给您。"
+
+        client = FakeClient()
+        provider = object()
+        service = module.LocalWorkerSemiAutoSessionService(
+            client=client,
+            draft_generator=fake_draft_generator,
+        )
+
+        await service.capture("session-1", "客户A")
+        pending_draft = await service.draft(
+            "session-1",
+            provider=provider,
+            operator_instruction="请简短",
+        )
+        edited_draft = service.edit("session-1", "您好，这是人工修改后的版本。")
+        reply_payload = await service.send("session-1")
+
+        self.assertEqual(pending_draft.reply_text, "您好，我们稍后把价格方案发给您。")
+        self.assertEqual(edited_draft.reply_text, "您好，这是人工修改后的版本。")
+        self.assertEqual(
+            draft_calls,
+            [
+                {
+                    "conversation_id": "客户A",
+                    "provider": provider,
+                    "operator_instruction": "请简短",
+                }
+            ],
+        )
+        self.assertEqual(reply_payload["status"], "sent")
+        self.assertEqual(
+            client.reply_calls,
+            [
+                {
+                    "conversation_id": "客户A",
+                    "reply_text": "您好，这是人工修改后的版本。",
+                    "expected_context_token": "ctx-123",
+                }
+            ],
+        )
+        self.assertNotIn("session-1", service.capture_cache)
+        self.assertNotIn("session-1", service.capture_payload_cache)
+        self.assertNotIn("session-1", service.pending_draft_cache)
+
+    async def test_discard_only_clears_pending_draft(self) -> None:
+        module = load_service_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        class FakeClient:
+            async def capture_conversation(self, conversation_id):
+                return {
+                    "requestId": "req-capture",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-123",
+                    "context": {
+                        "messages": [
+                            {"role": "customer", "text": "想了解一下价格"},
+                        ]
+                    },
+                }
+
+        async def fake_draft_generator(payload, *, provider, operator_instruction=""):
+            del payload, provider, operator_instruction
+            return "您好，我们稍后把价格方案发给您。"
+
+        service = module.LocalWorkerSemiAutoSessionService(
+            client=FakeClient(),
+            draft_generator=fake_draft_generator,
+        )
+
+        await service.capture("session-1", "客户A")
+        await service.draft("session-1", provider=object())
+        discarded = service.discard("session-1")
+
+        self.assertEqual(discarded.reply_text, "您好，我们稍后把价格方案发给您。")
+        self.assertIn("session-1", service.capture_cache)
+        self.assertIn("session-1", service.capture_payload_cache)
+        self.assertNotIn("session-1", service.pending_draft_cache)

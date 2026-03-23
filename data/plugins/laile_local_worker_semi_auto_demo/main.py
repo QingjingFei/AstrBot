@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
 from astrbot.api import star
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.core.platform.sources.wecom.local_worker import (
-    CaptureSessionCache,
-    LocalWorkerClient,
     LocalWorkerRequestError,
-    build_capture_session,
+    LocalWorkerSemiAutoSessionService,
+    PendingDraft,
+    SemiAutoSessionError,
     build_local_worker_configuration_error_result,
     build_local_worker_request_error_result,
     build_local_worker_text_result,
@@ -25,13 +24,6 @@ from data.plugins.laile_local_worker_semi_auto_demo.drafting import (
 )
 
 
-@dataclass(slots=True)
-class PendingDraft:
-    conversation_id: str
-    context_token: str
-    reply_text: str
-
-
 class LocalWorkerSemiAutoCommands:
     def __init__(
         self,
@@ -40,20 +32,19 @@ class LocalWorkerSemiAutoCommands:
         client=None,
         client_factory=None,
         provider_resolver=None,
+        service: LocalWorkerSemiAutoSessionService | None = None,
     ) -> None:
         self._context = context
-        self._client = client
-        self._client_factory = client_factory or LocalWorkerClient
         self._provider_resolver = provider_resolver
-        self.capture_cache = CaptureSessionCache()
-        self.inbox_cache: dict[str, list[dict[str, Any]]] = {}
-        self.capture_payload_cache: dict[str, dict[str, Any]] = {}
-        self.pending_draft_cache: dict[str, PendingDraft] = {}
-
-    def _get_client(self):
-        if self._client is None:
-            self._client = self._client_factory()
-        return self._client
+        self.service = service or LocalWorkerSemiAutoSessionService(
+            client=client,
+            client_factory=client_factory,
+            draft_generator=generate_reply_draft,
+        )
+        self.capture_cache = self.service.capture_cache
+        self.inbox_cache = self.service.inbox_cache
+        self.capture_payload_cache = self.service.capture_payload_cache
+        self.pending_draft_cache = self.service.pending_draft_cache
 
     def _get_provider(self, event: AstrMessageEvent) -> Provider | None:
         if self._provider_resolver is not None:
@@ -75,6 +66,11 @@ class LocalWorkerSemiAutoCommands:
     ) -> None:
         event.set_result(build_local_worker_request_error_result(error))
 
+    def _set_session_error(
+        self, event: AstrMessageEvent, error: SemiAutoSessionError
+    ) -> None:
+        self._set_text_result(event, str(error))
+
     def _describe_provider(self, provider: Provider) -> str:
         meta = getattr(provider, "meta", None)
         if callable(meta):
@@ -90,22 +86,25 @@ class LocalWorkerSemiAutoCommands:
                 pass
         return provider.__class__.__name__
 
-    def _resolve_pickup_target(self, session_key: str, raw_target: str) -> str:
-        target = raw_target.strip()
-        if not target:
-            return target
-        if not target.isdigit():
-            return target
+    def _format_inbox_result(self, payload: dict[str, Any]) -> str:
+        unread_conversations = payload.get("unreadConversations", [])
 
-        inbox = self.inbox_cache.get(session_key) or []
-        index = int(target) - 1
-        if index < 0 or index >= len(inbox):
-            return target
+        lines = [
+            "Local worker inbox",
+            f"- request_id: {payload.get('requestId', '-')}",
+            f"- status: {payload.get('status', '-')}",
+            f"- count: {len(unread_conversations)}",
+            "- next: /wecomdraft pickup <index-or-conversation-id-or-title>",
+        ]
 
-        conversation = inbox[index]
-        return str(
-            conversation.get("conversationId") or conversation.get("name") or target
-        )
+        if unread_conversations:
+            lines.append("- conversations:")
+            for index, conversation in enumerate(unread_conversations, start=1):
+                lines.append(
+                    f"  {index}. {conversation.get('name') or '-'} ({conversation.get('conversationId') or '-'})"
+                )
+
+        return "\n".join(lines)
 
     def _format_peek_result(self, payload: dict[str, Any]) -> str:
         messages = payload.get("context", {}).get("messages", [])
@@ -130,15 +129,38 @@ class LocalWorkerSemiAutoCommands:
 
         return "\n".join(lines)
 
+    def _format_draft_result(
+        self,
+        pending_draft: PendingDraft,
+        *,
+        provider: Provider,
+    ) -> str:
+        lines = [
+            "Local worker draft ready",
+            f"- provider: {self._describe_provider(provider)}",
+            f"- conversation_id: {pending_draft.conversation_id or '-'}",
+            f"- context_token: {pending_draft.context_token or '-'}",
+            f"- draft: {pending_draft.reply_text}",
+            "- next: /wecomdraft send | /wecomdraft discard",
+        ]
+        return "\n".join(lines)
+
+    def _format_edit_result(self, pending_draft: PendingDraft) -> str:
+        lines = [
+            "Local worker draft edited",
+            f"- conversation_id: {pending_draft.conversation_id or '-'}",
+            f"- context_token: {pending_draft.context_token or '-'}",
+            f"- draft: {pending_draft.reply_text}",
+            "- next: /wecomdraft send | /wecomdraft discard",
+        ]
+        return "\n".join(lines)
+
     async def health(self, event: AstrMessageEvent) -> None:
         try:
-            client = self._get_client()
+            payload = await self.service.health()
         except ValueError as error:
             self._set_configuration_error(event, error)
             return
-
-        try:
-            payload = await client.get_health()
         except LocalWorkerRequestError as error:
             self._set_request_error(event, error)
             return
@@ -147,13 +169,10 @@ class LocalWorkerSemiAutoCommands:
 
     async def scan(self, event: AstrMessageEvent, limit: int = 10) -> None:
         try:
-            client = self._get_client()
+            payload = await self.service.scan(limit=limit)
         except ValueError as error:
             self._set_configuration_error(event, error)
             return
-
-        try:
-            payload = await client.scan_unread_conversations(limit=limit)
         except LocalWorkerRequestError as error:
             self._set_request_error(event, error)
             return
@@ -162,36 +181,18 @@ class LocalWorkerSemiAutoCommands:
 
     async def inbox(self, event: AstrMessageEvent, limit: int = 10) -> None:
         try:
-            client = self._get_client()
+            payload = await self.service.load_inbox(
+                event.unified_msg_origin,
+                limit=limit,
+            )
         except ValueError as error:
             self._set_configuration_error(event, error)
             return
-
-        try:
-            payload = await client.scan_unread_conversations(limit=limit)
         except LocalWorkerRequestError as error:
             self._set_request_error(event, error)
             return
 
-        unread_conversations = payload.get("unreadConversations", [])
-        self.inbox_cache[event.unified_msg_origin] = unread_conversations
-
-        lines = [
-            "Local worker inbox",
-            f"- request_id: {payload.get('requestId', '-')}",
-            f"- status: {payload.get('status', '-')}",
-            f"- count: {len(unread_conversations)}",
-            "- next: /wecomdraft pickup <index-or-conversation-id-or-title>",
-        ]
-
-        if unread_conversations:
-            lines.append("- conversations:")
-            for index, conversation in enumerate(unread_conversations, start=1):
-                lines.append(
-                    f"  {index}. {conversation.get('name') or '-'} ({conversation.get('conversationId') or '-'})"
-                )
-
-        self._set_text_result(event, "\n".join(lines))
+        self._set_text_result(event, self._format_inbox_result(payload))
 
     async def peek(self, event: AstrMessageEvent, conversation_id: GreedyStr) -> None:
         if not conversation_id.strip():
@@ -202,18 +203,13 @@ class LocalWorkerSemiAutoCommands:
             return
 
         try:
-            client = self._get_client()
+            payload = await self.service.peek(
+                event.unified_msg_origin,
+                conversation_id,
+            )
         except ValueError as error:
             self._set_configuration_error(event, error)
             return
-
-        resolved_target = self._resolve_pickup_target(
-            event.unified_msg_origin,
-            conversation_id,
-        )
-
-        try:
-            payload = await client.capture_conversation(resolved_target)
         except LocalWorkerRequestError as error:
             self._set_request_error(event, error)
             return
@@ -231,21 +227,17 @@ class LocalWorkerSemiAutoCommands:
             return
 
         try:
-            client = self._get_client()
+            payload = await self.service.capture(
+                event.unified_msg_origin,
+                conversation_id,
+            )
         except ValueError as error:
             self._set_configuration_error(event, error)
             return
-
-        try:
-            payload = await client.capture_conversation(conversation_id.strip())
         except LocalWorkerRequestError as error:
             self._set_request_error(event, error)
             return
 
-        session_key = event.unified_msg_origin
-        self.capture_cache.store(session_key, build_capture_session(payload))
-        self.capture_payload_cache[session_key] = payload
-        self.pending_draft_cache.pop(session_key, None)
         self._set_text_result(event, format_capture_result(payload))
 
     async def pickup(
@@ -254,42 +246,30 @@ class LocalWorkerSemiAutoCommands:
         conversation_id: GreedyStr,
         operator_instruction: str = "",
     ) -> None:
-        resolved_target = self._resolve_pickup_target(
-            event.unified_msg_origin,
-            conversation_id,
-        )
-        await self.capture(event, resolved_target)
-        if event.unified_msg_origin not in self.capture_payload_cache:
-            return
-        await self.draft(event, operator_instruction)
-
-    async def draft(
-        self, event: AstrMessageEvent, operator_instruction: GreedyStr = ""
-    ) -> None:
-        session_key = event.unified_msg_origin
-        capture_payload = self.capture_payload_cache.get(session_key)
-        capture_session = self.capture_cache.get(session_key)
-        if capture_payload is None or capture_session is None:
+        if not conversation_id.strip():
             self._set_text_result(
                 event,
-                "当前会话没有缓存的 capture 上下文，请先运行 /wecomdraft capture <conversation-id-or-title>。",
+                "用法: /wecomdraft pickup <index-or-conversation-id-or-title>",
             )
             return
 
         provider = self._get_provider(event)
-        if provider is None:
-            self._set_text_result(
-                event,
-                "当前会话没有可用的对话模型 provider，请先在 AstrBot 中配置 Chat Completion provider。",
-            )
-            return
-
         try:
-            reply_text = await generate_reply_draft(
-                capture_payload,
+            pending_draft = await self.service.pickup(
+                event.unified_msg_origin,
+                conversation_id,
                 provider=provider,
                 operator_instruction=operator_instruction,
             )
+        except ValueError as error:
+            self._set_configuration_error(event, error)
+            return
+        except LocalWorkerRequestError as error:
+            self._set_request_error(event, error)
+            return
+        except SemiAutoSessionError as error:
+            self._set_session_error(event, error)
+            return
         except Exception as error:
             self._set_text_result(
                 event,
@@ -297,32 +277,52 @@ class LocalWorkerSemiAutoCommands:
             )
             return
 
-        self.pending_draft_cache[session_key] = PendingDraft(
-            conversation_id=capture_session.conversation_id,
-            context_token=capture_session.context_token,
-            reply_text=reply_text,
-        )
-
-        lines = [
-            "Local worker draft ready",
-            f"- provider: {self._describe_provider(provider)}",
-            f"- conversation_id: {capture_session.conversation_id or '-'}",
-            f"- context_token: {capture_session.context_token or '-'}",
-            f"- draft: {reply_text}",
-            "- next: /wecomdraft send | /wecomdraft discard",
-        ]
-        self._set_text_result(event, "\n".join(lines))
-
-    async def edit(self, event: AstrMessageEvent, reply_text: GreedyStr) -> None:
-        session_key = event.unified_msg_origin
-        pending_draft = self.pending_draft_cache.get(session_key)
-        if pending_draft is None:
+        if provider is None:
             self._set_text_result(
                 event,
-                "当前会话没有待编辑的 draft，请先运行 /wecomdraft draft。",
+                "当前会话没有可用的对话模型 provider，请先在 AstrBot 中配置 Chat Completion provider。",
             )
             return
 
+        self._set_text_result(
+            event,
+            self._format_draft_result(pending_draft, provider=provider),
+        )
+
+    async def draft(
+        self, event: AstrMessageEvent, operator_instruction: GreedyStr = ""
+    ) -> None:
+        provider = self._get_provider(event)
+
+        try:
+            pending_draft = await self.service.draft(
+                event.unified_msg_origin,
+                provider=provider,
+                operator_instruction=operator_instruction,
+            )
+        except SemiAutoSessionError as error:
+            self._set_session_error(event, error)
+            return
+        except Exception as error:
+            self._set_text_result(
+                event,
+                f"Local worker semi-auto draft 生成失败。\n- error: {error}",
+            )
+            return
+
+        if provider is None:
+            self._set_text_result(
+                event,
+                "当前会话没有可用的对话模型 provider，请先在 AstrBot 中配置 Chat Completion provider。",
+            )
+            return
+
+        self._set_text_result(
+            event,
+            self._format_draft_result(pending_draft, provider=provider),
+        )
+
+    async def edit(self, event: AstrMessageEvent, reply_text: GreedyStr) -> None:
         edited_reply_text = reply_text.strip()
         if not edited_reply_text:
             self._set_text_result(
@@ -331,54 +331,37 @@ class LocalWorkerSemiAutoCommands:
             )
             return
 
-        pending_draft.reply_text = edited_reply_text
-        lines = [
-            "Local worker draft edited",
-            f"- conversation_id: {pending_draft.conversation_id or '-'}",
-            f"- context_token: {pending_draft.context_token or '-'}",
-            f"- draft: {pending_draft.reply_text}",
-            "- next: /wecomdraft send | /wecomdraft discard",
-        ]
-        self._set_text_result(event, "\n".join(lines))
-
-    async def send(self, event: AstrMessageEvent) -> None:
-        session_key = event.unified_msg_origin
-        pending_draft = self.pending_draft_cache.get(session_key)
-        if pending_draft is None:
-            self._set_text_result(
-                event,
-                "当前会话没有待发送的 draft，请先运行 /wecomdraft draft。",
+        try:
+            pending_draft = self.service.edit(
+                event.unified_msg_origin,
+                edited_reply_text,
             )
+        except SemiAutoSessionError as error:
+            self._set_session_error(event, error)
             return
 
+        self._set_text_result(event, self._format_edit_result(pending_draft))
+
+    async def send(self, event: AstrMessageEvent) -> None:
         try:
-            client = self._get_client()
+            payload = await self.service.send(event.unified_msg_origin)
         except ValueError as error:
             self._set_configuration_error(event, error)
             return
-
-        try:
-            payload = await client.reply_in_conversation(
-                conversation_id=pending_draft.conversation_id,
-                reply_text=pending_draft.reply_text,
-                expected_context_token=pending_draft.context_token,
-            )
         except LocalWorkerRequestError as error:
             self._set_request_error(event, error)
             return
+        except SemiAutoSessionError as error:
+            self._set_session_error(event, error)
+            return
 
-        self.pending_draft_cache.pop(session_key, None)
-        self.capture_cache.pop(session_key, None)
-        self.capture_payload_cache.pop(session_key, None)
         self._set_text_result(event, format_reply_result(payload))
 
     async def discard(self, event: AstrMessageEvent) -> None:
-        discarded = self.pending_draft_cache.pop(event.unified_msg_origin, None)
-        if discarded is None:
-            self._set_text_result(
-                event,
-                "当前会话没有待丢弃的 draft。",
-            )
+        try:
+            self.service.discard(event.unified_msg_origin)
+        except SemiAutoSessionError as error:
+            self._set_session_error(event, error)
             return
 
         self._set_text_result(
