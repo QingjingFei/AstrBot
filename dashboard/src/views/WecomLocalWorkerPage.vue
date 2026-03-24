@@ -8,6 +8,7 @@ import {
   describeSemiAutoProvider,
   getRecentMessages,
   normalizeSemiAutoState,
+  resolveSemiAutoDurabilityStatus,
   resolveSemiAutoError,
   resolveTrackedConversationId,
   resolveConversationPrimaryText,
@@ -77,6 +78,10 @@ const providerLabel = computed(() =>
   describeSemiAutoProvider(sessionState.value.provider),
 );
 
+const durabilityState = computed(() =>
+  resolveSemiAutoDurabilityStatus(sessionState.value),
+);
+
 const latestAuditEntry = computed(() => {
   if (!sessionState.value.audit_trail.length) {
     return null;
@@ -97,12 +102,68 @@ const sendConfirmation = computed(() =>
 );
 
 const errorAlertType = computed(() =>
-  lastErrorMeta.value?.isStaleContext ? 'warning' : 'error',
+  lastErrorMeta.value?.isStaleContext || lastErrorMeta.value?.isSessionExpired
+    ? 'warning'
+    : 'error',
 );
+
+const durationMinutesRemaining = computed(() => {
+  const timeRemainingMs = durabilityState.value.timeRemainingMs;
+  if (typeof timeRemainingMs !== 'number') {
+    return null;
+  }
+  return Math.max(1, Math.ceil(timeRemainingMs / 60000));
+});
+
+const formatTimestamp = (value) => {
+  if (typeof value !== 'string' || !value) {
+    return '-';
+  }
+
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return value;
+  }
+  return parsed.toLocaleString();
+};
+
+const durabilityAlert = computed(() => {
+  switch (durabilityState.value.status) {
+    case 'restored':
+      return {
+        type: 'info',
+        icon: 'mdi-history',
+        message: tm('durability.restored'),
+      };
+    case 'expiring':
+      return {
+        type: 'warning',
+        icon: 'mdi-timer-sand',
+        message: tm('durability.expiring', {
+          minutes: durationMinutesRemaining.value ?? '-',
+          expiresAt: formatTimestamp(durabilityState.value.expires_at),
+        }),
+      };
+    case 'expired':
+      return {
+        type: 'warning',
+        icon: 'mdi-timer-alert-outline',
+        message: tm('durability.expired'),
+      };
+    default:
+      return null;
+  }
+});
 
 const lastErrorHint = computed(() => {
   if (lastErrorMeta.value?.isStaleContext) {
     return tm('errors.staleContextHint');
+  }
+
+  if (lastErrorMeta.value?.isSessionExpired) {
+    return tm('errors.sessionExpiredHint', {
+      expiredAt: formatTimestamp(lastErrorMeta.value?.details?.expired_at),
+    });
   }
 
   if (lastErrorMeta.value?.isOwnershipConflict) {
@@ -128,6 +189,28 @@ const canRetryLastAction = computed(
 
 const canRecoverStaleContext = computed(
   () => lastErrorMeta.value?.isStaleContext && Boolean(trackedConversationId.value),
+);
+
+const expiredRecoveryTarget = computed(() => {
+  const errorConversationId =
+    typeof lastErrorMeta.value?.details?.conversation_id === 'string'
+      ? lastErrorMeta.value.details.conversation_id.trim()
+      : '';
+  if (errorConversationId) {
+    return errorConversationId;
+  }
+
+  if (typeof lastActionContext.value?.target === 'string' && lastActionContext.value.target.trim()) {
+    return lastActionContext.value.target.trim();
+  }
+
+  return trackedConversationId.value;
+});
+
+const canRecoverExpiredSession = computed(
+  () =>
+    (lastErrorMeta.value?.isSessionExpired || durabilityState.value.isExpired) &&
+    Boolean(expiredRecoveryTarget.value),
 );
 
 const formattedWorkerPayload = computed(() => {
@@ -163,6 +246,9 @@ const getUiErrorMessage = (error, fallback) => {
   }
   if (error?.isDuplicateSendBlocked) {
     return tm('errors.duplicateSendBlocked');
+  }
+  if (error?.isSessionExpired) {
+    return tm('errors.sessionExpired');
   }
   return error?.message || fallback;
 };
@@ -444,6 +530,17 @@ const recoverFromStaleContext = async () => {
   await draftReply();
 };
 
+const recoverExpiredSession = async () => {
+  if (!expiredRecoveryTarget.value) {
+    const message = tm('errors.noTrackedConversation');
+    lastError.value = message;
+    showSnackbar(message, 'error');
+    return;
+  }
+
+  await pickupConversation(expiredRecoveryTarget.value);
+};
+
 const formatMessageRole = (role) => {
   if (role === 'customer') {
     return tm('messages.customer');
@@ -507,6 +604,33 @@ onMounted(() => {
       {{ tm('providerHint') }}
     </v-alert>
 
+    <v-alert
+      v-if="durabilityAlert"
+      :type="durabilityAlert.type"
+      variant="tonal"
+      class="mb-4"
+      :icon="durabilityAlert.icon"
+    >
+      <div class="d-flex flex-column ga-3">
+        <div>{{ durabilityAlert.message }}</div>
+        <div
+          v-if="canRecoverExpiredSession"
+          class="d-flex flex-wrap ga-2"
+        >
+          <v-btn
+            size="small"
+            color="warning"
+            variant="flat"
+            prepend-icon="mdi-restore"
+            :loading="isBusy('pickup')"
+            @click="recoverExpiredSession"
+          >
+            {{ tm('actions.recoverExpiredSession') }}
+          </v-btn>
+        </div>
+      </div>
+    </v-alert>
+
     <v-card class="mb-4" variant="tonal" color="primary">
       <v-card-text>
         <v-row dense>
@@ -552,6 +676,22 @@ onMounted(() => {
           >
             {{ tm('summary.activeConversation') }}:
             {{ sessionState.capture.conversationId }}
+          </v-chip>
+          <v-chip
+            v-if="durabilityState.isRestored"
+            size="small"
+            color="info"
+            variant="tonal"
+          >
+            {{ tm('summary.restoredState') }}
+          </v-chip>
+          <v-chip
+            v-if="durabilityState.isExpiring"
+            size="small"
+            color="warning"
+            variant="tonal"
+          >
+            {{ tm('summary.expiringSoon', { minutes: durationMinutesRemaining || '-' }) }}
           </v-chip>
         </div>
       </v-card-text>
@@ -602,6 +742,17 @@ onMounted(() => {
             @click="recoverFromStaleContext"
           >
             {{ tm('actions.recoverStaleContext') }}
+          </v-btn>
+          <v-btn
+            v-if="canRecoverExpiredSession && !canRecoverStaleContext"
+            size="small"
+            color="warning"
+            variant="flat"
+            prepend-icon="mdi-restore"
+            :loading="isBusy('pickup')"
+            @click="recoverExpiredSession"
+          >
+            {{ tm('actions.recoverExpiredSession') }}
           </v-btn>
           <v-btn
             v-if="canRetryLastAction"

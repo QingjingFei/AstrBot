@@ -13,7 +13,8 @@
     "send": "确认发送",
     "discard": "丢弃草稿",
     "retry": "重试上一步",
-    "recoverStaleContext": "重新捕获并生成新草稿"
+    "recoverStaleContext": "重新捕获并生成新草稿",
+    "recoverExpiredSession": "重新接手并生成新草稿"
   },
   "summary": {
     "sessionKey": "会话缓存键",
@@ -23,7 +24,14 @@
     "unclaimed": "未占用",
     "latestAction": "最近动作",
     "activeConversation": "当前会话",
-    "errorReason": "Worker 原因"
+    "errorReason": "Worker 原因",
+    "restoredState": "已从本地持久化恢复",
+    "expiringSoon": "{minutes} 分钟内过期"
+  },
+  "durability": {
+    "restored": "当前半自动状态是从本地持久化恢复出来的。发送前建议再次确认上下文和草稿是否仍然准确。",
+    "expiring": "当前 capture / draft 将在约 {minutes} 分钟后过期（约 {expiresAt}）。如果还需要继续处理，建议尽快发送或重新接手一遍。",
+    "expired": "当前本地缓存的半自动状态已经超过 TTL。请重新接手会话并生成新草稿后再继续。"
   },
   "inbox": {
     "title": "待处理 Inbox",
@@ -102,6 +110,8 @@
     "noPendingDraft": "当前没有待发送的草稿。",
     "staleContext": "当前 capture 上下文已经过期，请重新捕获会话并生成新草稿后再发送。",
     "staleContextHint": "这通常表示客户侧上下文已经变化，继续发送旧草稿有误发风险。",
+    "sessionExpired": "当前半自动会话缓存已经过期，请重新接手会话并生成新草稿。",
+    "sessionExpiredHint": "缓存过期时间: {expiredAt}",
     "ownershipConflict": "当前会话正由其他操作员处理，暂时不能修改这条草稿。",
     "ownershipConflictHint": "当前持有人",
     "duplicateSendBlocked": "这条草稿已经发送完成，请重新接手或重新生成草稿。",

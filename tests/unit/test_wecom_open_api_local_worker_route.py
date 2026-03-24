@@ -120,6 +120,45 @@ def build_test_app(*, route_cls, service, provider_manager) -> Quart:
 
 
 class OpenApiWecomLocalWorkerRouteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dashboard_and_openapi_semi_auto_routes_can_share_one_app(self) -> None:
+        openapi_module = load_openapi_route_module()
+        self.assertIsNotNone(openapi_module)
+        assert openapi_module is not None
+
+        dashboard_module = importlib.import_module(
+            "astrbot.dashboard.routes.wecom_local_worker_semi_auto"
+        )
+
+        worker_client = FakeClient()
+        service = LocalWorkerSemiAutoSessionService(
+            client=worker_client,
+            draft_generator=fake_draft_generator,
+        )
+        app = Quart(__name__)
+
+        @app.before_request
+        async def inject_user():
+            g.username = "api_key:key-001"
+
+        provider_manager = FakeProviderManager(provider=object())
+        dashboard_module.WecomLocalWorkerSemiAutoRoute(
+            RouteContext(config={}, app=app),
+            SimpleNamespace(provider_manager=provider_manager),
+            service=service,
+        )
+        openapi_module.OpenApiWecomLocalWorkerSemiAutoRoute(
+            RouteContext(config={}, app=app),
+            SimpleNamespace(provider_manager=provider_manager),
+            service=service,
+        )
+
+        test_client = app.test_client()
+        response = await test_client.get("/api/wecom/local-worker/semi-auto/state")
+        payload = await response.get_json()
+
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["data"]["action"], "state")
+
     def test_scope_map_covers_openapi_local_worker_paths(self) -> None:
         module = load_server_module()
         self.assertIsNotNone(module)

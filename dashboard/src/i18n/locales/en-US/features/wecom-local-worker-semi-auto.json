@@ -13,7 +13,8 @@
     "send": "Send",
     "discard": "Discard",
     "retry": "Retry Last Step",
-    "recoverStaleContext": "Recapture and Redraft"
+    "recoverStaleContext": "Recapture and Redraft",
+    "recoverExpiredSession": "Repickup and Redraft"
   },
   "summary": {
     "sessionKey": "Session Cache Key",
@@ -23,7 +24,14 @@
     "unclaimed": "Unclaimed",
     "latestAction": "Latest Action",
     "activeConversation": "Active Conversation",
-    "errorReason": "Worker Reason"
+    "errorReason": "Worker Reason",
+    "restoredState": "Restored from local persistence",
+    "expiringSoon": "Expires in {minutes} min"
+  },
+  "durability": {
+    "restored": "This semi-auto session was restored from local persisted state. Review the context and draft before sending.",
+    "expiring": "The current captured context or draft expires in about {minutes} minutes (around {expiresAt}). Finish the action soon or pick up the conversation again.",
+    "expired": "This local semi-auto session has already passed its TTL. Pick up the conversation again and generate a fresh draft before continuing."
   },
   "inbox": {
     "title": "Operator Inbox",
@@ -102,6 +110,8 @@
     "noPendingDraft": "There is no pending draft to send.",
     "staleContext": "The captured context is stale. Recapture the conversation and regenerate the draft before sending again.",
     "staleContextHint": "This usually means the customer-side context changed and reusing the old draft would be risky.",
+    "sessionExpired": "The cached semi-auto session has expired. Pick up the conversation again and generate a fresh draft.",
+    "sessionExpiredHint": "Cache expired at: {expiredAt}",
     "ownershipConflict": "Another operator currently owns this session, so this draft cannot be changed right now.",
     "ownershipConflictHint": "Current owner",
     "duplicateSendBlocked": "This draft has already been sent. Pick up or draft again before sending another reply.",

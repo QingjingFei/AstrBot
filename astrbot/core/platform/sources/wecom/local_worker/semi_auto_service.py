@@ -169,6 +169,25 @@ class SessionDurability:
         )
 
 
+@dataclass(slots=True)
+class SessionExpiry:
+    expired_at: str
+    ttl_seconds: int
+    conversation_id: str | None = None
+    had_capture_state: bool = False
+    had_pending_draft: bool = False
+
+    def to_error_details(self, *, required_state: str) -> dict[str, Any]:
+        details: dict[str, Any] = {
+            "expired_at": self.expired_at,
+            "ttl_seconds": self.ttl_seconds,
+            "required_state": required_state,
+        }
+        if self.conversation_id:
+            details["conversation_id"] = self.conversation_id
+        return details
+
+
 class SemiAutoSessionError(Exception):
     def __init__(
         self,
@@ -206,6 +225,7 @@ class LocalWorkerSemiAutoSessionService:
         self.ownership_cache: dict[str, SessionOwnership] = {}
         self.audit_trail_cache: dict[str, list[SessionAuditEntry]] = {}
         self.durability_cache: dict[str, SessionDurability] = {}
+        self.expired_session_cache: dict[str, SessionExpiry] = {}
         self._load_persisted_state()
 
     def _get_client(self):
@@ -238,6 +258,7 @@ class LocalWorkerSemiAutoSessionService:
         return session_keys
 
     def _touch_session_state(self, session_key: str) -> None:
+        self.expired_session_cache.pop(session_key, None)
         if not self._persistence_path:
             return
         self.durability_cache[session_key] = SessionDurability(
@@ -262,6 +283,49 @@ class LocalWorkerSemiAutoSessionService:
         self.audit_trail_cache.pop(session_key, None)
         self.durability_cache.pop(session_key, None)
 
+    def _build_session_expiry(
+        self,
+        session_key: str,
+    ) -> SessionExpiry | None:
+        pending_draft = self.pending_draft_cache.get(session_key)
+        capture_session = self.capture_cache.get(session_key)
+        if pending_draft is None and capture_session is None:
+            return None
+
+        conversation_id = None
+        if pending_draft is not None:
+            conversation_id = pending_draft.conversation_id or None
+        elif capture_session is not None:
+            conversation_id = capture_session.conversation_id or None
+
+        return SessionExpiry(
+            expired_at=self._now_iso(),
+            ttl_seconds=self._state_ttl_seconds,
+            conversation_id=conversation_id,
+            had_capture_state=capture_session is not None,
+            had_pending_draft=pending_draft is not None,
+        )
+
+    def _raise_if_session_expired(
+        self,
+        session_key: str,
+        *,
+        required_state: str,
+    ) -> None:
+        expired_session = self.expired_session_cache.get(session_key)
+        if expired_session is None:
+            return
+        if required_state == "pending_draft" and not expired_session.had_pending_draft:
+            return
+        if required_state == "capture" and not expired_session.had_capture_state:
+            return
+
+        raise SemiAutoSessionError(
+            "当前半自动会话状态已过期，请重新接手会话并生成新草稿后再继续。",
+            code="session_expired",
+            details=expired_session.to_error_details(required_state=required_state),
+        )
+
     def cleanup_expired_state(self, session_key: str | None = None) -> None:
         if not self._persistence_path:
             return
@@ -276,6 +340,9 @@ class LocalWorkerSemiAutoSessionService:
             return
 
         for key in expired_keys:
+            expired_session = self._build_session_expiry(key)
+            if expired_session is not None:
+                self.expired_session_cache[key] = expired_session
             self._drop_session_state(key)
         self._persist_state()
 
@@ -614,6 +681,7 @@ class LocalWorkerSemiAutoSessionService:
         capture_payload = self.capture_payload_cache.get(session_key)
         capture_session = self.capture_cache.get(session_key)
         if capture_payload is None or capture_session is None:
+            self._raise_if_session_expired(session_key, required_state="capture")
             raise SemiAutoSessionError(
                 "当前会话没有缓存的 capture 上下文，请先运行 /wecomdraft capture <conversation-id-or-title>。",
             )
@@ -709,6 +777,10 @@ class LocalWorkerSemiAutoSessionService:
             self.cleanup_expired_state(session_key)
             pending_draft = self.pending_draft_cache.get(session_key)
             if pending_draft is None:
+                self._raise_if_session_expired(
+                    session_key,
+                    required_state="pending_draft",
+                )
                 raise SemiAutoSessionError(
                     "当前会话没有待编辑的 draft，请先运行 /wecomdraft draft。",
                 )
@@ -741,6 +813,10 @@ class LocalWorkerSemiAutoSessionService:
             self.cleanup_expired_state(session_key)
             pending_draft = self.pending_draft_cache.get(session_key)
             if pending_draft is None:
+                self._raise_if_session_expired(
+                    session_key,
+                    required_state="pending_draft",
+                )
                 if self._last_audit_action(session_key) == "send":
                     raise SemiAutoSessionError(
                         "当前会话的 draft 已发送完成，请先重新 pickup 或 draft。",
@@ -789,6 +865,10 @@ class LocalWorkerSemiAutoSessionService:
             self.cleanup_expired_state(session_key)
             pending_draft = self.pending_draft_cache.pop(session_key, None)
             if pending_draft is None:
+                self._raise_if_session_expired(
+                    session_key,
+                    required_state="pending_draft",
+                )
                 raise SemiAutoSessionError("当前会话没有待丢弃的 draft。")
 
             ownership = self._touch_or_claim_owner(

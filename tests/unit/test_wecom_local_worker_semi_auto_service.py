@@ -572,3 +572,56 @@ class LocalWorkerSemiAutoSessionServiceTests(unittest.IsolatedAsyncioTestCase):
                     "restored_from_disk": False,
                 },
             )
+
+    async def test_expired_pending_draft_raises_session_expired(self) -> None:
+        module = load_service_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        class FakeClient:
+            async def capture_conversation(self, conversation_id):
+                return {
+                    "requestId": "req-capture",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-123",
+                    "context": {"messages": [{"role": "customer", "text": "你好"}]},
+                }
+
+        async def fake_draft_generator(payload, *, provider, operator_instruction=""):
+            del payload, provider, operator_instruction
+            return "您好，我们稍后把价格方案发给您。"
+
+        now_holder = {
+            "value": datetime(2026, 3, 24, 1, 0, tzinfo=timezone.utc)
+        }
+
+        def fake_now():
+            return now_holder["value"]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            persistence_path = f"{temp_dir}/semi-auto-state.json"
+            service = module.LocalWorkerSemiAutoSessionService(
+                client=FakeClient(),
+                draft_generator=fake_draft_generator,
+                persistence_path=persistence_path,
+                state_ttl_seconds=60,
+                now_factory=fake_now,
+            )
+
+            await service.pickup(
+                "session-1",
+                "客户A",
+                provider=object(),
+                operator_id="alice",
+            )
+            now_holder["value"] = now_holder["value"] + timedelta(seconds=61)
+
+            with self.assertRaises(module.SemiAutoSessionError) as ctx:
+                await service.send("session-1", operator_id="alice")
+
+            self.assertEqual(ctx.exception.code, "session_expired")
+            self.assertEqual(ctx.exception.details["conversation_id"], "客户A")
+            self.assertEqual(ctx.exception.details["ttl_seconds"], 60)
+            self.assertEqual(ctx.exception.details["required_state"], "pending_draft")

@@ -77,6 +77,7 @@ All WeCom semi-auto endpoints now use the same application-level envelope:
 - `data.state.ownership` shows who currently owns a pending semi-auto session, and `data.state.audit_trail` keeps the recent `pickup / edit / send / discard` actions for operator-facing tracing.
 - `data.state.provider` shows the currently resolved Chat Completion provider summary (`id / type / model`), which is useful when the Dashboard needs to surface which model is backing the manual draft flow.
 - `data.state.durability` summarizes whether persisted semi-auto state is enabled for this session, plus the TTL window and the latest `last_updated_at / expires_at` timestamps used for expiry cleanup.
+- If a persisted capture/draft state has already been pruned by TTL cleanup, mutating endpoints now return `data.error.code = "session_expired"` so callers can explicitly repick up the conversation instead of treating it as a generic missing-state error.
 - Repeated `send` calls on the same finished session now return `data.error.code = "duplicate_send_blocked"` instead of silently racing.
 
 Example success payload:

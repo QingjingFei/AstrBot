@@ -2838,6 +2838,7 @@
               "provider_unavailable",
               "provider_not_found",
               "session_error",
+              "session_expired",
               "draft_generation_failed",
               "local_worker_request_failed",
               "ownership_conflict",

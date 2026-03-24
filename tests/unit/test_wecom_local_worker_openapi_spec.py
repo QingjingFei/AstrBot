@@ -91,6 +91,10 @@ class WecomLocalWorkerOpenApiSpecTests(unittest.TestCase):
         self.assertIn("ownership", state_properties)
         self.assertIn("audit_trail", state_properties)
         self.assertIn("durability", state_properties)
+        self.assertIn(
+            "session_expired",
+            schemas["SemiAutoError"]["properties"]["code"]["enum"],
+        )
 
         session_request_properties = schemas["SemiAutoSessionRequest"]["properties"]
         self.assertIn("operator_id", session_request_properties)

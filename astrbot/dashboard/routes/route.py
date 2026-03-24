@@ -19,10 +19,24 @@ class Route:
         self.config = context.config
 
     def register_routes(self) -> None:
+        def _build_endpoint(path, method, func) -> str:
+            normalized_path = path.strip("/").replace("/", "_").replace("-", "_")
+            return (
+                f"{self.__class__.__name__}"
+                f".{func.__name__}"
+                f".{method.lower()}"
+                f".{normalized_path or 'root'}"
+            )
+
         def _add_rule(path, method, func) -> None:
             # 统一添加 /api 前缀
             full_path = f"/api{path}"
-            self.app.add_url_rule(full_path, view_func=func, methods=[method])
+            self.app.add_url_rule(
+                full_path,
+                endpoint=_build_endpoint(path, method, func),
+                view_func=func,
+                methods=[method],
+            )
 
         # 兼容字典和列表两种格式
         routes_to_register = (

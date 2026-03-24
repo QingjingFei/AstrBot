@@ -179,6 +179,7 @@ curl -N 'http://localhost:6185/api/v1/chat' \
 - `data.state.ownership` 用来表示当前待处理半自动会话由谁持有，`data.state.audit_trail` 会保留最近的 `pickup / edit / send / discard` 轨迹，便于操作员排查。
 - `data.state.provider` 会返回当前解析到的 Chat Completion provider 摘要（`id / type / model`），方便 Dashboard 明确展示这条人工草稿链路实际使用的是哪个模型。
 - `data.state.durability` 会概括当前半自动会话是否启用了持久化状态，以及 TTL 窗口和最近一次 `last_updated_at / expires_at` 时间戳，方便 Dashboard 或外部调用方判断状态是否即将过期。
+- 如果持久化的 capture / draft 状态已经被 TTL 清理掉，写接口现在会返回 `data.error.code = "session_expired"`，调用方可以明确提示操作员重新接手，而不是把它当成普通的“缺少状态”错误。
 - 同一个已完成会话上的重复 `send` 会返回 `data.error.code = "duplicate_send_blocked"`，避免双击误发。
 
 成功返回示例：

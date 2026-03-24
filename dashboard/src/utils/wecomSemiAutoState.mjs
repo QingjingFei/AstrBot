@@ -1,3 +1,36 @@
+const DEFAULT_DURABILITY = Object.freeze({
+  enabled: false,
+  ttl_seconds: 86400,
+  last_updated_at: null,
+  expires_at: null,
+  restored_from_disk: false,
+});
+
+export function normalizeSemiAutoDurability(rawDurability) {
+  return {
+    enabled:
+      typeof rawDurability?.enabled === 'boolean'
+        ? rawDurability.enabled
+        : DEFAULT_DURABILITY.enabled,
+    ttl_seconds:
+      Number.isFinite(rawDurability?.ttl_seconds) && rawDurability.ttl_seconds > 0
+        ? rawDurability.ttl_seconds
+        : DEFAULT_DURABILITY.ttl_seconds,
+    last_updated_at:
+      typeof rawDurability?.last_updated_at === 'string'
+        ? rawDurability.last_updated_at
+        : DEFAULT_DURABILITY.last_updated_at,
+    expires_at:
+      typeof rawDurability?.expires_at === 'string'
+        ? rawDurability.expires_at
+        : DEFAULT_DURABILITY.expires_at,
+    restored_from_disk:
+      typeof rawDurability?.restored_from_disk === 'boolean'
+        ? rawDurability.restored_from_disk
+        : DEFAULT_DURABILITY.restored_from_disk,
+  };
+}
+
 export function normalizeSemiAutoState(rawState, fallbackSessionKey = '') {
   return {
     session_key:
@@ -8,9 +41,59 @@ export function normalizeSemiAutoState(rawState, fallbackSessionKey = '') {
     capture: rawState?.capture ?? null,
     capture_payload: rawState?.capture_payload ?? null,
     pending_draft: rawState?.pending_draft ?? null,
+    durability: normalizeSemiAutoDurability(rawState?.durability),
     provider: rawState?.provider ?? null,
     ownership: rawState?.ownership ?? null,
     audit_trail: Array.isArray(rawState?.audit_trail) ? rawState.audit_trail : [],
+  };
+}
+
+export function resolveSemiAutoDurabilityStatus(
+  state,
+  now = Date.now(),
+  warningWindowMs = 10 * 60 * 1000,
+) {
+  const durability = normalizeSemiAutoDurability(state?.durability);
+  const hasActiveSession = Boolean(
+    state?.capture || state?.pending_draft || state?.ownership,
+  );
+  const expiresAtMs =
+    typeof durability.expires_at === 'string'
+      ? Date.parse(durability.expires_at)
+      : Number.NaN;
+  const hasExpiry = Number.isFinite(expiresAtMs);
+  const timeRemainingMs = hasExpiry
+    ? Math.max(0, expiresAtMs - now)
+    : null;
+
+  let status = 'disabled';
+  if (durability.enabled) {
+    if (!hasActiveSession) {
+      status = 'idle';
+    } else if (hasExpiry && expiresAtMs <= now) {
+      status = 'expired';
+    } else if (
+      hasExpiry &&
+      timeRemainingMs !== null &&
+      timeRemainingMs <= warningWindowMs
+    ) {
+      status = 'expiring';
+    } else if (durability.restored_from_disk) {
+      status = 'restored';
+    } else {
+      status = 'active';
+    }
+  }
+
+  return {
+    ...durability,
+    status,
+    hasActiveSession,
+    hasExpiry,
+    timeRemainingMs,
+    isExpiring: status === 'expiring',
+    isExpired: status === 'expired',
+    isRestored: status === 'restored',
   };
 }
 
@@ -80,6 +163,7 @@ export function resolveSemiAutoError(error) {
       code === 'local_worker_request_failed' ||
       code === 'draft_generation_failed',
     isStaleContext,
+    isSessionExpired: code === 'session_expired',
     isOwnershipConflict: code === 'ownership_conflict',
     isDuplicateSendBlocked: code === 'duplicate_send_blocked',
   };
