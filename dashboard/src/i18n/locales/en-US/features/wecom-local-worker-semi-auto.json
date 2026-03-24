@@ -11,7 +11,19 @@
     "draft": "Draft Reply",
     "saveDraft": "Save Edit",
     "send": "Send",
-    "discard": "Discard"
+    "discard": "Discard",
+    "retry": "Retry Last Step",
+    "recoverStaleContext": "Recapture and Redraft"
+  },
+  "summary": {
+    "sessionKey": "Session Cache Key",
+    "provider": "Current Provider",
+    "providerUnavailable": "No Chat Completion provider detected",
+    "owner": "Current Owner",
+    "unclaimed": "Unclaimed",
+    "latestAction": "Latest Action",
+    "activeConversation": "Active Conversation",
+    "errorReason": "Worker Reason"
   },
   "inbox": {
     "title": "Operator Inbox",
@@ -47,6 +59,25 @@
     "empty": "There is no editable draft yet. Pick up a conversation first, or capture one and then draft.",
     "syncHint": "If you change the text below, the page will save your edit before sending."
   },
+  "audit": {
+    "title": "Operator Trail",
+    "help": "Shows the recent pickup, edit, send, and discard events for this session so operators can verify who changed what.",
+    "ownerBadge": "Owner",
+    "by": "By",
+    "empty": "There is no recent operator trail for this session yet."
+  },
+  "confirm": {
+    "title": "Confirm Before Send",
+    "help": "Sending will call the local worker reply endpoint immediately. Double-check the conversation, provider, and final text before continuing.",
+    "conversationId": "Conversation ID",
+    "provider": "Provider",
+    "sessionKey": "Session Cache Key",
+    "owner": "Current Owner",
+    "previewLabel": "Text To Send",
+    "unsavedChanges": "There are unsaved edits in the editor. When you confirm, the page will save the latest draft first and then send it.",
+    "cancel": "Cancel",
+    "confirmSend": "Confirm Send"
+  },
   "worker": {
     "title": "Latest Worker Response",
     "action": "Action",
@@ -68,6 +99,13 @@
     "generic": "Request failed. Please try again.",
     "state": "Failed to load current state.",
     "emptyDraft": "Please enter draft text before sending.",
-    "noPendingDraft": "There is no pending draft to send."
+    "noPendingDraft": "There is no pending draft to send.",
+    "staleContext": "The captured context is stale. Recapture the conversation and regenerate the draft before sending again.",
+    "staleContextHint": "This usually means the customer-side context changed and reusing the old draft would be risky.",
+    "ownershipConflict": "Another operator currently owns this session, so this draft cannot be changed right now.",
+    "ownershipConflictHint": "Current owner",
+    "duplicateSendBlocked": "This draft has already been sent. Pick up or draft again before sending another reply.",
+    "retryUnavailable": "There is no safe previous step available to retry for this error.",
+    "noTrackedConversation": "There is no tracked conversation ID available to recapture."
   }
 }

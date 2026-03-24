@@ -4,8 +4,12 @@ import axios from 'axios';
 
 import { useModuleI18n } from '@/i18n/composables';
 import {
+  buildSendConfirmationSummary,
+  describeSemiAutoProvider,
   getRecentMessages,
   normalizeSemiAutoState,
+  resolveSemiAutoError,
+  resolveTrackedConversationId,
   resolveConversationPrimaryText,
   resolveConversationTarget,
 } from '@/utils/wecomSemiAutoState.mjs';
@@ -20,9 +24,13 @@ const lastAction = ref('');
 const lastWorkerPayload = ref(null);
 const busyAction = ref('');
 const lastError = ref('');
+const lastErrorMeta = ref(null);
+const lastFailedAction = ref('');
+const lastActionContext = ref({});
 const inboxLimit = ref(10);
 const operatorInstruction = ref('');
 const draftText = ref('');
+const sendConfirmDialog = ref(false);
 const snackbar = ref({
   show: false,
   color: 'success',
@@ -65,6 +73,63 @@ const activeContext = computed(() => {
   return null;
 });
 
+const providerLabel = computed(() =>
+  describeSemiAutoProvider(sessionState.value.provider),
+);
+
+const latestAuditEntry = computed(() => {
+  if (!sessionState.value.audit_trail.length) {
+    return null;
+  }
+  return sessionState.value.audit_trail[sessionState.value.audit_trail.length - 1];
+});
+
+const recentAuditEntries = computed(() =>
+  [...sessionState.value.audit_trail].slice(-4).reverse(),
+);
+
+const trackedConversationId = computed(() =>
+  resolveTrackedConversationId(sessionState.value, preview.value),
+);
+
+const sendConfirmation = computed(() =>
+  buildSendConfirmationSummary(sessionState.value, draftText.value),
+);
+
+const errorAlertType = computed(() =>
+  lastErrorMeta.value?.isStaleContext ? 'warning' : 'error',
+);
+
+const lastErrorHint = computed(() => {
+  if (lastErrorMeta.value?.isStaleContext) {
+    return tm('errors.staleContextHint');
+  }
+
+  if (lastErrorMeta.value?.isOwnershipConflict) {
+    const ownerId = lastErrorMeta.value?.details?.owner_operator_id || '-';
+    return `${tm('errors.ownershipConflictHint')}: ${ownerId}`;
+  }
+
+  if (lastErrorMeta.value?.requestId) {
+    return `${tm('worker.requestId')}: ${lastErrorMeta.value.requestId}`;
+  }
+
+  return '';
+});
+
+const canRetryLastAction = computed(
+  () =>
+    lastErrorMeta.value?.isRecoverable &&
+    !lastErrorMeta.value?.isStaleContext &&
+    ['inbox', 'peek', 'capture', 'pickup', 'draft'].includes(
+      lastFailedAction.value,
+    ),
+);
+
+const canRecoverStaleContext = computed(
+  () => lastErrorMeta.value?.isStaleContext && Boolean(trackedConversationId.value),
+);
+
 const formattedWorkerPayload = computed(() => {
   if (!lastWorkerPayload.value) {
     return '';
@@ -84,8 +149,23 @@ const showSnackbar = (message, color = 'success') => {
   };
 };
 
-const getErrorMessage = (error, fallback) =>
-  error?.response?.data?.message || error?.message || fallback;
+const clearError = () => {
+  lastError.value = '';
+  lastErrorMeta.value = null;
+};
+
+const getUiErrorMessage = (error, fallback) => {
+  if (error?.isStaleContext) {
+    return tm('errors.staleContext');
+  }
+  if (error?.isOwnershipConflict) {
+    return tm('errors.ownershipConflict');
+  }
+  if (error?.isDuplicateSendBlocked) {
+    return tm('errors.duplicateSendBlocked');
+  }
+  return error?.message || fallback;
+};
 
 const updateState = (rawState) => {
   sessionState.value = normalizeSemiAutoState(rawState);
@@ -106,15 +186,22 @@ const runAction = async (
   {
     successMessageKey = '',
     preservePreview = false,
+    requestContext = {},
   } = {},
 ) => {
   busyAction.value = actionName;
   lastError.value = '';
+  lastErrorMeta.value = null;
+  lastActionContext.value = requestContext;
 
   try {
     const response = await requestFactory();
     if (response.data?.status !== 'ok') {
-      throw new Error(response.data?.message || tm('errors.generic'));
+      const requestError = new Error(response.data?.message || tm('errors.generic'));
+      requestError.response = {
+        data: response.data,
+      };
+      throw requestError;
     }
 
     const data = response.data?.data || {};
@@ -122,6 +209,7 @@ const runAction = async (
     lastAction.value = data.action || actionName;
     lastWorkerPayload.value = data.worker || null;
     preview.value = preservePreview ? data.preview || preview.value : data.preview || null;
+    lastFailedAction.value = '';
 
     if (successMessageKey) {
       showSnackbar(tm(successMessageKey));
@@ -129,8 +217,11 @@ const runAction = async (
 
     return data;
   } catch (error) {
-    const message = getErrorMessage(error, tm('errors.generic'));
+    const normalizedError = resolveSemiAutoError(error);
+    const message = getUiErrorMessage(normalizedError, tm('errors.generic'));
+    lastErrorMeta.value = normalizedError;
     lastError.value = message;
+    lastFailedAction.value = actionName;
     showSnackbar(message, 'error');
     return null;
   } finally {
@@ -145,11 +236,14 @@ const refreshState = async ({ showToast = false } = {}) => {
     const rawState = await requestState();
     updateState(rawState);
     preview.value = null;
+    lastErrorMeta.value = null;
     if (showToast) {
       showSnackbar(tm('feedback.stateRefreshed'));
     }
   } catch (error) {
-    const message = getErrorMessage(error, tm('errors.state'));
+    const normalizedError = resolveSemiAutoError(error);
+    const message = getUiErrorMessage(normalizedError, tm('errors.state'));
+    lastErrorMeta.value = normalizedError;
     lastError.value = message;
     showSnackbar(message, 'error');
   } finally {
@@ -167,6 +261,9 @@ const loadInbox = async ({ showToast = true } = {}) =>
     {
       successMessageKey: showToast ? 'feedback.inboxLoaded' : '',
       preservePreview: true,
+      requestContext: {
+        limit: inboxLimit.value,
+      },
     },
   );
 
@@ -179,6 +276,9 @@ const peekConversation = async (target) =>
       }),
     {
       successMessageKey: 'feedback.previewLoaded',
+      requestContext: {
+        target,
+      },
     },
   );
 
@@ -191,6 +291,9 @@ const captureConversation = async (target) =>
       }),
     {
       successMessageKey: 'feedback.captureLoaded',
+      requestContext: {
+        target,
+      },
     },
   );
 
@@ -204,6 +307,9 @@ const pickupConversation = async (target) =>
       }),
     {
       successMessageKey: 'feedback.draftReady',
+      requestContext: {
+        target,
+      },
     },
   );
 
@@ -216,6 +322,9 @@ const draftReply = async () =>
       }),
     {
       successMessageKey: 'feedback.draftReady',
+      requestContext: {
+        operatorInstruction: operatorInstruction.value,
+      },
     },
   );
 
@@ -242,13 +351,19 @@ const saveDraftEdit = async ({ silent = false } = {}) => {
   return Boolean(data);
 };
 
-const sendDraft = async () => {
+const requestSendConfirmation = () => {
   if (!hasPendingDraft.value) {
     const message = tm('errors.noPendingDraft');
     lastError.value = message;
     showSnackbar(message, 'error');
     return;
   }
+
+  sendConfirmDialog.value = true;
+};
+
+const sendDraft = async () => {
+  sendConfirmDialog.value = false;
 
   if (
     draftText.value.trim() !==
@@ -281,6 +396,53 @@ const discardDraft = async () =>
       preservePreview: true,
     },
   );
+
+const retryLastRecoverableAction = async () => {
+  switch (lastFailedAction.value) {
+    case 'inbox':
+      return loadInbox({ showToast: false });
+    case 'peek':
+      if (lastActionContext.value?.target) {
+        return peekConversation(lastActionContext.value.target);
+      }
+      break;
+    case 'capture':
+      if (lastActionContext.value?.target) {
+        return captureConversation(lastActionContext.value.target);
+      }
+      break;
+    case 'pickup':
+      if (lastActionContext.value?.target) {
+        return pickupConversation(lastActionContext.value.target);
+      }
+      break;
+    case 'draft':
+      return draftReply();
+    default:
+      break;
+  }
+
+  const message = tm('errors.retryUnavailable');
+  lastError.value = message;
+  showSnackbar(message, 'error');
+  return null;
+};
+
+const recoverFromStaleContext = async () => {
+  if (!trackedConversationId.value) {
+    const message = tm('errors.noTrackedConversation');
+    lastError.value = message;
+    showSnackbar(message, 'error');
+    return;
+  }
+
+  const captured = await captureConversation(trackedConversationId.value);
+  if (!captured) {
+    return;
+  }
+
+  await draftReply();
+};
 
 const formatMessageRole = (role) => {
   if (role === 'customer') {
@@ -345,15 +507,115 @@ onMounted(() => {
       {{ tm('providerHint') }}
     </v-alert>
 
+    <v-card class="mb-4" variant="tonal" color="primary">
+      <v-card-text>
+        <v-row dense>
+          <v-col cols="12" md="5">
+            <div class="text-caption text-medium-emphasis">
+              {{ tm('summary.sessionKey') }}
+            </div>
+            <div class="text-body-2 text-break">
+              {{ sessionState.session_key || '-' }}
+            </div>
+          </v-col>
+          <v-col cols="12" md="4">
+            <div class="text-caption text-medium-emphasis">
+              {{ tm('summary.provider') }}
+            </div>
+            <div class="text-body-2 text-break">
+              {{ providerLabel || tm('summary.providerUnavailable') }}
+            </div>
+          </v-col>
+          <v-col cols="12" md="3">
+            <div class="text-caption text-medium-emphasis">
+              {{ tm('summary.owner') }}
+            </div>
+            <div class="text-body-2">
+              {{ sessionState.ownership?.operator_id || tm('summary.unclaimed') }}
+            </div>
+          </v-col>
+        </v-row>
+        <div class="d-flex flex-wrap ga-2 mt-3">
+          <v-chip
+            v-if="latestAuditEntry"
+            size="small"
+            color="info"
+            variant="tonal"
+          >
+            {{ tm('summary.latestAction') }}: {{ latestAuditEntry.action }}
+          </v-chip>
+          <v-chip
+            v-if="sessionState.capture?.conversationId"
+            size="small"
+            color="secondary"
+            variant="tonal"
+          >
+            {{ tm('summary.activeConversation') }}:
+            {{ sessionState.capture.conversationId }}
+          </v-chip>
+        </div>
+      </v-card-text>
+    </v-card>
+
     <v-alert
       v-if="lastError"
-      type="error"
+      :type="errorAlertType"
       variant="tonal"
       class="mb-4"
       closable
-      @click:close="lastError = ''"
+      @click:close="clearError"
     >
-      {{ lastError }}
+      <div class="d-flex flex-column ga-3">
+        <div>{{ lastError }}</div>
+        <div v-if="lastErrorHint" class="text-caption text-medium-emphasis">
+          {{ lastErrorHint }}
+        </div>
+        <div class="d-flex flex-wrap ga-2">
+          <v-chip
+            v-if="lastErrorMeta?.details?.reason"
+            size="small"
+            color="warning"
+            variant="tonal"
+          >
+            {{ tm('summary.errorReason') }}: {{ lastErrorMeta.details.reason }}
+          </v-chip>
+          <v-chip
+            v-if="lastErrorMeta?.requestId"
+            size="small"
+            color="info"
+            variant="tonal"
+          >
+            {{ tm('worker.requestId') }}: {{ lastErrorMeta.requestId }}
+          </v-chip>
+        </div>
+        <div
+          v-if="canRecoverStaleContext || canRetryLastAction"
+          class="d-flex flex-wrap ga-2"
+        >
+          <v-btn
+            v-if="canRecoverStaleContext"
+            size="small"
+            color="warning"
+            variant="flat"
+            prepend-icon="mdi-refresh-circle"
+            :loading="isBusy('capture') || isBusy('draft')"
+            @click="recoverFromStaleContext"
+          >
+            {{ tm('actions.recoverStaleContext') }}
+          </v-btn>
+          <v-btn
+            v-if="canRetryLastAction"
+            size="small"
+            color="secondary"
+            variant="tonal"
+            prepend-icon="mdi-refresh"
+            :loading="Boolean(busyAction)"
+            @click="retryLastRecoverableAction"
+          >
+            {{ tm('actions.retry') }}
+          </v-btn>
+        </div>
+      </div>
     </v-alert>
 
     <v-row dense>
@@ -544,7 +806,7 @@ onMounted(() => {
                 prepend-icon="mdi-send"
                 :disabled="!hasPendingDraft"
                 :loading="isBusy('send')"
-                @click="sendDraft"
+                @click="requestSendConfirmation"
               >
                 {{ tm('actions.send') }}
               </v-btn>
@@ -583,6 +845,52 @@ onMounted(() => {
           </v-card-text>
         </v-card>
 
+        <v-card class="mb-4" variant="outlined">
+          <v-card-title class="d-flex align-center justify-space-between flex-wrap ga-3">
+            <div>
+              <div class="text-h5">{{ tm('audit.title') }}</div>
+              <div class="text-caption text-medium-emphasis">
+                {{ tm('audit.help') }}
+              </div>
+            </div>
+            <v-chip
+              v-if="sessionState.ownership?.operator_id"
+              color="warning"
+              variant="tonal"
+            >
+              {{ tm('audit.ownerBadge') }}: {{ sessionState.ownership.operator_id }}
+            </v-chip>
+          </v-card-title>
+          <v-divider />
+          <v-list v-if="recentAuditEntries.length" lines="two">
+            <v-list-item
+              v-for="(entry, index) in recentAuditEntries"
+              :key="`${entry.action || 'unknown'}-${entry.at || index}`"
+            >
+              <template #prepend>
+                <v-avatar color="info" variant="tonal" size="32">
+                  {{ index + 1 }}
+                </v-avatar>
+              </template>
+              <v-list-item-title>
+                {{ entry.action || '-' }}
+              </v-list-item-title>
+              <v-list-item-subtitle>
+                {{ tm('audit.by') }} {{ entry.operator_id || '-' }} ·
+                {{ entry.conversation_id || '-' }}
+              </v-list-item-subtitle>
+              <template #append>
+                <div class="text-caption text-medium-emphasis">
+                  {{ entry.at || '-' }}
+                </div>
+              </template>
+            </v-list-item>
+          </v-list>
+          <v-card-text v-else class="text-medium-emphasis">
+            {{ tm('audit.empty') }}
+          </v-card-text>
+        </v-card>
+
         <v-card variant="outlined">
           <v-card-title class="text-h5">
             {{ tm('worker.title') }}
@@ -616,6 +924,84 @@ onMounted(() => {
         </v-card>
       </v-col>
     </v-row>
+
+    <v-dialog v-model="sendConfirmDialog" max-width="760">
+      <v-card>
+        <v-card-title class="text-h5">
+          {{ tm('confirm.title') }}
+        </v-card-title>
+        <v-divider />
+        <v-card-text>
+          <p class="text-body-1 mb-4">
+            {{ tm('confirm.help') }}
+          </p>
+
+          <v-row dense class="mb-3">
+            <v-col cols="12" md="6">
+              <div class="text-caption text-medium-emphasis">
+                {{ tm('confirm.conversationId') }}
+              </div>
+              <div class="text-body-2">{{ sendConfirmation.conversationId || '-' }}</div>
+            </v-col>
+            <v-col cols="12" md="6">
+              <div class="text-caption text-medium-emphasis">
+                {{ tm('confirm.provider') }}
+              </div>
+              <div class="text-body-2">{{ sendConfirmation.providerLabel || '-' }}</div>
+            </v-col>
+            <v-col cols="12" md="6">
+              <div class="text-caption text-medium-emphasis">
+                {{ tm('confirm.sessionKey') }}
+              </div>
+              <div class="text-body-2 text-break">
+                {{ sendConfirmation.sessionKey || '-' }}
+              </div>
+            </v-col>
+            <v-col cols="12" md="6">
+              <div class="text-caption text-medium-emphasis">
+                {{ tm('confirm.owner') }}
+              </div>
+              <div class="text-body-2">
+                {{ sendConfirmation.ownershipOperatorId || tm('summary.unclaimed') }}
+              </div>
+            </v-col>
+          </v-row>
+
+          <v-alert
+            v-if="sendConfirmation.hasUnsavedChanges"
+            type="warning"
+            variant="tonal"
+            class="mb-4"
+          >
+            {{ tm('confirm.unsavedChanges') }}
+          </v-alert>
+
+          <div class="text-caption text-medium-emphasis mb-2">
+            {{ tm('confirm.previewLabel') }}
+          </div>
+          <v-sheet rounded border class="pa-3 bg-grey-lighten-5">
+            <div class="text-body-2 text-pre-wrap">
+              {{ sendConfirmation.draftPreview || tm('draft.empty') }}
+            </div>
+          </v-sheet>
+        </v-card-text>
+        <v-card-actions class="px-4 pb-4">
+          <v-spacer />
+          <v-btn variant="text" @click="sendConfirmDialog = false">
+            {{ tm('confirm.cancel') }}
+          </v-btn>
+          <v-btn
+            color="success"
+            variant="flat"
+            prepend-icon="mdi-send"
+            :loading="isBusy('send')"
+            @click="sendDraft"
+          >
+            {{ tm('confirm.confirmSend') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
 
     <v-snackbar v-model="snackbar.show" :color="snackbar.color" :timeout="2500">
       {{ snackbar.message }}

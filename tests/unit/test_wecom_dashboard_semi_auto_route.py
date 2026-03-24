@@ -34,6 +34,15 @@ class FakeProviderManager:
         return self.default_provider
 
 
+class FakeProvider:
+    def meta(self):
+        return SimpleNamespace(
+            id="openai-default",
+            type="openai",
+            model="gpt-4.1",
+        )
+
+
 class FakeClient:
     def __init__(self) -> None:
         self.reply_calls = []
@@ -125,7 +134,7 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         app = build_test_app(
             route_cls=module.WecomLocalWorkerSemiAutoRoute,
             service=service,
-            provider_manager=FakeProviderManager(provider=object()),
+            provider_manager=FakeProviderManager(provider=FakeProvider()),
         )
         test_client = app.test_client()
 
@@ -136,6 +145,14 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             state_data["data"]["state"]["session_key"],
             "dashboard:wecom-local-worker:dashboard-admin",
+        )
+        self.assertEqual(
+            state_data["data"]["state"]["provider"],
+            {
+                "id": "openai-default",
+                "type": "openai",
+                "model": "gpt-4.1",
+            },
         )
         self.assertEqual(state_data["data"]["state"]["inbox"], [])
 
@@ -168,7 +185,7 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         app = build_test_app(
             route_cls=module.WecomLocalWorkerSemiAutoRoute,
             service=service,
-            provider_manager=FakeProviderManager(provider=object()),
+            provider_manager=FakeProviderManager(provider=FakeProvider()),
         )
         test_client = app.test_client()
 
@@ -276,7 +293,7 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         app = build_test_app(
             route_cls=module.WecomLocalWorkerSemiAutoRoute,
             service=service,
-            provider_manager=FakeProviderManager(provider=object()),
+            provider_manager=FakeProviderManager(provider=FakeProvider()),
         )
         test_client = app.test_client()
 
@@ -309,7 +326,7 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         app = build_test_app(
             route_cls=module.WecomLocalWorkerSemiAutoRoute,
             service=service,
-            provider_manager=FakeProviderManager(provider=object()),
+            provider_manager=FakeProviderManager(provider=FakeProvider()),
         )
         test_client = app.test_client()
 
@@ -356,7 +373,7 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         app = build_test_app(
             route_cls=module.WecomLocalWorkerSemiAutoRoute,
             service=service,
-            provider_manager=FakeProviderManager(provider=object()),
+            provider_manager=FakeProviderManager(provider=FakeProvider()),
         )
         test_client = app.test_client()
 

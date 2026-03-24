@@ -64,6 +64,20 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             "recent_messages": messages[-3:],
         }
 
+    @staticmethod
+    def _serialize_provider(provider: Any | None) -> dict[str, str | None] | None:
+        if provider is None or not hasattr(provider, "meta"):
+            return None
+        try:
+            meta = provider.meta()
+        except Exception:
+            return None
+        return {
+            "id": getattr(meta, "id", None),
+            "type": getattr(meta, "type", None),
+            "model": getattr(meta, "model", None),
+        }
+
     def _resolve_session_key(self, payload: dict[str, Any] | None = None) -> str:
         raw_payload = payload or {}
         raw_key = raw_payload.get("session_key")
@@ -125,6 +139,9 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         capture_session = self.service.capture_cache.get(session_key)
         capture_payload = self.service.capture_payload_cache.get(session_key)
         pending_draft = self.service.pending_draft_cache.get(session_key)
+        provider = self.core_lifecycle.provider_manager.get_using_provider(
+            ProviderType.CHAT_COMPLETION
+        )
         return {
             "session_key": session_key,
             "inbox": self.service.inbox_cache.get(session_key) or [],
@@ -135,6 +152,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             ),
             "capture_payload": capture_payload,
             "pending_draft": self._serialize_pending_draft(pending_draft),
+            "provider": self._serialize_provider(provider),
             "ownership": self.service.get_ownership(session_key),
             "audit_trail": self.service.get_audit_trail(session_key),
         }

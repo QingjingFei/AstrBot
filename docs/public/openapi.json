@@ -2614,6 +2614,16 @@
             "items": {
               "$ref": "#/components/schemas/SessionAuditEntry"
             }
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemiAutoProviderSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -2940,6 +2950,27 @@
             "type": [
               "string",
               "null"
+            ]
+          }
+        }
+      },
+      "SemiAutoProviderSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         }

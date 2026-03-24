@@ -75,6 +75,7 @@ All WeCom semi-auto endpoints now use the same application-level envelope:
 - Error payloads return `status="error"`, keep the human-readable `message`, and also include `data.action`, `data.state`, and `data.error`.
 - `data.error.code` is stable for client-side branching. `data.error.details` carries per-error fields such as `field`, `provider_id`, `status_code`, `reason`, and `request_id`.
 - `data.state.ownership` shows who currently owns a pending semi-auto session, and `data.state.audit_trail` keeps the recent `pickup / edit / send / discard` actions for operator-facing tracing.
+- `data.state.provider` shows the currently resolved Chat Completion provider summary (`id / type / model`), which is useful when the Dashboard needs to surface which model is backing the manual draft flow.
 - Repeated `send` calls on the same finished session now return `data.error.code = "duplicate_send_blocked"` instead of silently racing.
 
 Example success payload:
@@ -88,6 +89,11 @@ Example success payload:
     "state": {
       "session_key": "demo-001",
       "inbox": [],
+      "provider": {
+        "id": "openai-default",
+        "type": "openai",
+        "model": "gpt-4.1"
+      },
       "capture": {
         "conversationId": "conv-002",
         "contextToken": "ctx-123",
@@ -122,6 +128,11 @@ Example error payload:
     "state": {
       "session_key": "demo-001",
       "inbox": [],
+      "provider": {
+        "id": "openai-default",
+        "type": "openai",
+        "model": "gpt-4.1"
+      },
       "capture": null,
       "capture_payload": null,
       "pending_draft": null

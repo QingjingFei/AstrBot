@@ -11,7 +11,19 @@
     "draft": "生成草稿",
     "saveDraft": "保存改写",
     "send": "确认发送",
-    "discard": "丢弃草稿"
+    "discard": "丢弃草稿",
+    "retry": "重试上一步",
+    "recoverStaleContext": "重新捕获并生成新草稿"
+  },
+  "summary": {
+    "sessionKey": "会话缓存键",
+    "provider": "当前 Provider",
+    "providerUnavailable": "未检测到 Chat Completion provider",
+    "owner": "当前处理人",
+    "unclaimed": "未占用",
+    "latestAction": "最近动作",
+    "activeConversation": "当前会话",
+    "errorReason": "Worker 原因"
   },
   "inbox": {
     "title": "待处理 Inbox",
@@ -47,6 +59,25 @@
     "empty": "当前没有待编辑的草稿。可先接手会话，或先仅捕获再生成草稿。",
     "syncHint": "如果你直接改了下方文本，发送前页面会先保存改写。"
   },
+  "audit": {
+    "title": "操作轨迹",
+    "help": "展示当前 session 最近的 pickup、edit、send、discard 记录，方便多人协作时确认上下文。",
+    "ownerBadge": "持有人",
+    "by": "操作员",
+    "empty": "当前 session 还没有可展示的操作轨迹。"
+  },
+  "confirm": {
+    "title": "发送前确认",
+    "help": "发送会直接调用 local worker reply 接口。请在这里确认会话、provider 和最终文案都正确。",
+    "conversationId": "会话 ID",
+    "provider": "Provider",
+    "sessionKey": "会话缓存键",
+    "owner": "当前处理人",
+    "previewLabel": "即将发送的文本",
+    "unsavedChanges": "检测到你在编辑器里还有未保存改动。确认发送时页面会先保存最新草稿，再执行发送。",
+    "cancel": "取消",
+    "confirmSend": "确认发送"
+  },
   "worker": {
     "title": "最近一次 Worker 响应",
     "action": "动作",
@@ -68,6 +99,13 @@
     "generic": "请求失败，请稍后重试。",
     "state": "加载当前状态失败。",
     "emptyDraft": "发送前请先填写草稿内容。",
-    "noPendingDraft": "当前没有待发送的草稿。"
+    "noPendingDraft": "当前没有待发送的草稿。",
+    "staleContext": "当前 capture 上下文已经过期，请重新捕获会话并生成新草稿后再发送。",
+    "staleContextHint": "这通常表示客户侧上下文已经变化，继续发送旧草稿有误发风险。",
+    "ownershipConflict": "当前会话正由其他操作员处理，暂时不能修改这条草稿。",
+    "ownershipConflictHint": "当前持有人",
+    "duplicateSendBlocked": "这条草稿已经发送完成，请重新接手或重新生成草稿。",
+    "retryUnavailable": "当前错误没有可安全重试的上一步操作。",
+    "noTrackedConversation": "当前没有可重新捕获的会话 ID。"
   }
 }

@@ -86,6 +86,7 @@ class WecomLocalWorkerOpenApiSpecTests(unittest.TestCase):
             self.assertIn(schema_name, schemas)
 
         state_properties = schemas["SemiAutoState"]["properties"]
+        self.assertIn("provider", state_properties)
         self.assertIn("ownership", state_properties)
         self.assertIn("audit_trail", state_properties)
 

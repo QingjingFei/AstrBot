@@ -177,6 +177,7 @@ curl -N 'http://localhost:6185/api/v1/chat' \
 - 失败时返回 `status="error"`，保留可读的 `message`，同时带上 `data.action`、`data.state`、`data.error`。
 - `data.error.code` 用于稳定分支判断；`data.error.details` 会补充 `field`、`provider_id`、`status_code`、`reason`、`request_id` 等细节。
 - `data.state.ownership` 用来表示当前待处理半自动会话由谁持有，`data.state.audit_trail` 会保留最近的 `pickup / edit / send / discard` 轨迹，便于操作员排查。
+- `data.state.provider` 会返回当前解析到的 Chat Completion provider 摘要（`id / type / model`），方便 Dashboard 明确展示这条人工草稿链路实际使用的是哪个模型。
 - 同一个已完成会话上的重复 `send` 会返回 `data.error.code = "duplicate_send_blocked"`，避免双击误发。
 
 成功返回示例：
@@ -190,6 +191,11 @@ curl -N 'http://localhost:6185/api/v1/chat' \
     "state": {
       "session_key": "demo-001",
       "inbox": [],
+      "provider": {
+        "id": "openai-default",
+        "type": "openai",
+        "model": "gpt-4.1"
+      },
       "capture": {
         "conversationId": "conv-002",
         "contextToken": "ctx-123",
@@ -224,6 +230,11 @@ curl -N 'http://localhost:6185/api/v1/chat' \
     "state": {
       "session_key": "demo-001",
       "inbox": [],
+      "provider": {
+        "id": "openai-default",
+        "type": "openai",
+        "model": "gpt-4.1"
+      },
       "capture": null,
       "capture_payload": null,
       "pending_draft": null
