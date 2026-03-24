@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from quart import g
+from quart import g, request
 
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.platform.sources.wecom.local_worker import (
@@ -40,6 +40,12 @@ class OpenApiWecomLocalWorkerSemiAutoRoute(WecomLocalWorkerSemiAutoRoute):
             "/v1/im/wecom/local-worker/semi-auto/discard": ("POST", self.discard),
         }
         self.register_routes()
+
+    async def get_state(self):
+        session_key = self._resolve_session_key(
+            {"session_key": request.args.get("session_key")}
+        )
+        return self._ok(action="state", state=self._build_state(session_key))
 
     def _resolve_session_key(self, payload: dict[str, Any] | None = None) -> str:
         raw_payload = payload or {}

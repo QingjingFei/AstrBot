@@ -34,6 +34,18 @@ X-API-Key: abk_xxx
 - `POST /api/v1/file`: upload attachment
 - `POST /api/v1/im/message`: proactive message via UMO
 - `GET /api/v1/im/bots`: list bot/platform IDs
+- `GET /api/v1/im/wecom/local-worker/semi-auto/state`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/health`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/inbox`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/peek`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/capture`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/pickup`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/draft`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/edit`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/send`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/discard`
+
+The WeCom Desktop Worker semi-auto endpoints also require the `im` scope.
 
 ## Example
 
@@ -42,6 +54,79 @@ curl -N 'http://localhost:6185/api/v1/chat' \
   -H 'Authorization: Bearer abk_xxx' \
   -H 'Content-Type: application/json' \
   -d '{"message":"Hello","username":"alice"}'
+```
+
+## WeCom Semi-Auto Flow Example
+
+These endpoints expose the same manual-confirmation flow used by the Dashboard and do not hook into the live auto-reply chain.
+
+### Session handling
+
+- If `session_key` is omitted, AstrBot defaults to `openapi:wecom-local-worker:api_key:<key_id>`.
+- If your external program manages multiple review flows at once, pass an explicit `session_key`.
+- `GET /state` accepts `session_key` as a query param. The other endpoints accept it in the JSON body.
+
+### Typical sequence
+
+1. `POST /inbox` to refresh unread conversations
+2. `POST /peek` to preview one conversation without mutating the draft cache
+3. `POST /pickup` to run `capture + draft`
+4. `POST /edit` for manual rewrite
+5. `POST /send` for explicit delivery
+
+### curl example
+
+```bash
+curl 'http://localhost:6185/api/v1/im/wecom/local-worker/semi-auto/state?session_key=demo-001' \
+  -H 'Authorization: Bearer abk_xxx'
+
+curl 'http://localhost:6185/api/v1/im/wecom/local-worker/semi-auto/inbox' \
+  -H 'Authorization: Bearer abk_xxx' \
+  -H 'Content-Type: application/json' \
+  -d '{"session_key":"demo-001","limit":5}'
+
+curl 'http://localhost:6185/api/v1/im/wecom/local-worker/semi-auto/pickup' \
+  -H 'Authorization: Bearer abk_xxx' \
+  -H 'Content-Type: application/json' \
+  -d '{"session_key":"demo-001","target":"2","operator_instruction":"keep it short"}'
+
+curl 'http://localhost:6185/api/v1/im/wecom/local-worker/semi-auto/edit' \
+  -H 'Authorization: Bearer abk_xxx' \
+  -H 'Content-Type: application/json' \
+  -d '{"session_key":"demo-001","reply_text":"Hi, let me confirm the budget and timing for you first."}'
+
+curl 'http://localhost:6185/api/v1/im/wecom/local-worker/semi-auto/send' \
+  -H 'Authorization: Bearer abk_xxx' \
+  -H 'Content-Type: application/json' \
+  -d '{"session_key":"demo-001"}'
+```
+
+### Minimal Python client
+
+```python
+import asyncio
+
+from astrbot.core.platform.sources.wecom.local_worker import (
+    LocalWorkerSemiAutoOpenAPIClient,
+)
+
+
+async def main():
+    client = LocalWorkerSemiAutoOpenAPIClient(
+        api_key="abk_xxx",
+        api_base="http://127.0.0.1:6185",
+        session_key="demo-001",
+    )
+
+    await client.load_inbox(limit=5)
+    pickup = await client.pickup("2", operator_instruction="keep it short")
+    print(pickup["state"]["pending_draft"]["reply_text"])
+
+    await client.edit("Hi, let me confirm the budget and timing for you first.")
+    await client.send()
+
+
+asyncio.run(main())
 ```
 
 ## Full API Reference

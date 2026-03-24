@@ -1,5 +1,9 @@
 from .client import LocalWorkerClient, LocalWorkerRequestError
 from .drafting import generate_reply_draft, normalize_draft_text
+from .openapi_client import (
+    LocalWorkerOpenAPIRequestError,
+    LocalWorkerSemiAutoOpenAPIClient,
+)
 from .result_mapper import (
     build_local_worker_configuration_error_result,
     build_local_worker_request_error_result,
@@ -22,8 +26,10 @@ __all__ = [
     "CaptureSession",
     "CaptureSessionCache",
     "LocalWorkerClient",
+    "LocalWorkerOpenAPIRequestError",
     "LocalWorkerRequestError",
     "LocalWorkerSemiAutoSessionService",
+    "LocalWorkerSemiAutoOpenAPIClient",
     "PendingDraft",
     "SemiAutoSessionError",
     "build_capture_session",

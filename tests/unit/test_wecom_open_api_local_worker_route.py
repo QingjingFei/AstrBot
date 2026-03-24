@@ -223,3 +223,36 @@ class OpenApiWecomLocalWorkerRouteTests(unittest.IsolatedAsyncioTestCase):
                 }
             ],
         )
+
+    async def test_state_route_accepts_explicit_session_key_query(self) -> None:
+        module = load_openapi_route_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        service = LocalWorkerSemiAutoSessionService(
+            client=FakeClient(),
+            draft_generator=fake_draft_generator,
+        )
+        service.inbox_cache["external-session"] = [
+            {"conversationId": "conv-external", "name": "外部会话"}
+        ]
+        app = build_test_app(
+            route_cls=module.OpenApiWecomLocalWorkerSemiAutoRoute,
+            service=service,
+            provider_manager=FakeProviderManager(provider=object()),
+        )
+        test_client = app.test_client()
+
+        state_res = await test_client.get(
+            "/api/v1/im/wecom/local-worker/semi-auto/state?session_key=external-session"
+        )
+        state_data = await state_res.get_json()
+        self.assertEqual(state_data["status"], "ok")
+        self.assertEqual(
+            state_data["data"]["state"]["session_key"],
+            "external-session",
+        )
+        self.assertEqual(
+            state_data["data"]["state"]["inbox"][0]["conversationId"],
+            "conv-external",
+        )

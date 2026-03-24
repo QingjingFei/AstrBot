@@ -58,6 +58,21 @@ X-API-Key: abk_xxx
 - `POST /api/v1/im/message`：按 UMO 主动发消息
 - `GET /api/v1/im/bots`：获取 bot/platform ID 列表
 
+**企微 Desktop Worker 半自动接口**
+
+- `GET /api/v1/im/wecom/local-worker/semi-auto/state`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/health`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/inbox`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/peek`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/capture`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/pickup`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/draft`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/edit`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/send`
+- `POST /api/v1/im/wecom/local-worker/semi-auto/discard`
+
+以上接口同样需要 `im` scope。
+
 ## `message` 字段格式（重点）
 
 `POST /api/v1/chat` 和 `POST /api/v1/im/message` 的 `message` 字段支持两种格式：
@@ -141,6 +156,81 @@ curl -N 'http://localhost:6185/api/v1/chat' \
   -H 'Authorization: Bearer abk_xxx' \
   -H 'Content-Type: application/json' \
   -d '{"message":"Hello","username":"alice"}'
+```
+
+## 企微半自动接线示例
+
+这组接口用于复用 AstrBot 内部已经抽好的企微 Desktop Worker 半自动流程，只覆盖人工确认链路，不会触发 live 自动回复。
+
+### 会话与 `session_key`
+
+- 如果不传 `session_key`，服务端会默认使用 `openapi:wecom-local-worker:api_key:<key_id>` 作为缓存键。
+- 如果外部程序要同时管理多条半自动会话，建议显式传 `session_key`。
+- `GET /state` 支持把 `session_key` 放在 query 参数里，其余接口放在 JSON body 里。
+
+### 常见调用顺序
+
+1. `POST /inbox` 刷新 unread 列表
+2. `POST /peek` 只读预览，确认要处理哪条会话
+3. `POST /pickup` 直接 `capture + draft`
+4. `POST /edit` 人工改写草稿
+5. `POST /send` 显式发送
+
+### curl 示例
+
+```bash
+curl 'http://localhost:6185/api/v1/im/wecom/local-worker/semi-auto/state?session_key=demo-001' \
+  -H 'Authorization: Bearer abk_xxx'
+
+curl 'http://localhost:6185/api/v1/im/wecom/local-worker/semi-auto/inbox' \
+  -H 'Authorization: Bearer abk_xxx' \
+  -H 'Content-Type: application/json' \
+  -d '{"session_key":"demo-001","limit":5}'
+
+curl 'http://localhost:6185/api/v1/im/wecom/local-worker/semi-auto/pickup' \
+  -H 'Authorization: Bearer abk_xxx' \
+  -H 'Content-Type: application/json' \
+  -d '{"session_key":"demo-001","target":"2","operator_instruction":"请简短"}'
+
+curl 'http://localhost:6185/api/v1/im/wecom/local-worker/semi-auto/edit' \
+  -H 'Authorization: Bearer abk_xxx' \
+  -H 'Content-Type: application/json' \
+  -d '{"session_key":"demo-001","reply_text":"您好，我先帮您确认预算和时间安排。"}'
+
+curl 'http://localhost:6185/api/v1/im/wecom/local-worker/semi-auto/send' \
+  -H 'Authorization: Bearer abk_xxx' \
+  -H 'Content-Type: application/json' \
+  -d '{"session_key":"demo-001"}'
+```
+
+### Python 最小 client
+
+AstrBot 里也提供了一个最小 Python client，可直接给外部脚本 import：
+
+```python
+import asyncio
+
+from astrbot.core.platform.sources.wecom.local_worker import (
+    LocalWorkerSemiAutoOpenAPIClient,
+)
+
+
+async def main():
+    client = LocalWorkerSemiAutoOpenAPIClient(
+        api_key="abk_xxx",
+        api_base="http://127.0.0.1:6185",
+        session_key="demo-001",
+    )
+
+    await client.load_inbox(limit=5)
+    pickup = await client.pickup("2", operator_instruction="请简短")
+    print(pickup["state"]["pending_draft"]["reply_text"])
+
+    await client.edit("您好，我先帮您确认预算和时间安排。")
+    await client.send()
+
+
+asyncio.run(main())
 ```
 
 ## 完整 API 文档
