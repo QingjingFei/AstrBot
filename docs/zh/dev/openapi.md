@@ -178,6 +178,7 @@ curl -N 'http://localhost:6185/api/v1/chat' \
 - `data.error.code` 用于稳定分支判断；`data.error.details` 会补充 `field`、`provider_id`、`status_code`、`reason`、`request_id` 等细节。
 - `data.state.ownership` 用来表示当前待处理半自动会话由谁持有，`data.state.audit_trail` 会保留最近的 `pickup / edit / send / discard` 轨迹，便于操作员排查。
 - `data.state.provider` 会返回当前解析到的 Chat Completion provider 摘要（`id / type / model`），方便 Dashboard 明确展示这条人工草稿链路实际使用的是哪个模型。
+- `data.state.durability` 会概括当前半自动会话是否启用了持久化状态，以及 TTL 窗口和最近一次 `last_updated_at / expires_at` 时间戳，方便 Dashboard 或外部调用方判断状态是否即将过期。
 - 同一个已完成会话上的重复 `send` 会返回 `data.error.code = "duplicate_send_blocked"`，避免双击误发。
 
 成功返回示例：
@@ -195,6 +196,13 @@ curl -N 'http://localhost:6185/api/v1/chat' \
         "id": "openai-default",
         "type": "openai",
         "model": "gpt-4.1"
+      },
+      "durability": {
+        "enabled": true,
+        "ttl_seconds": 86400,
+        "last_updated_at": "2026-03-24T02:30:00Z",
+        "expires_at": "2026-03-25T02:30:00Z",
+        "restored_from_disk": false
       },
       "capture": {
         "conversationId": "conv-002",

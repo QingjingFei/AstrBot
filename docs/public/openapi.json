@@ -132,6 +132,13 @@
                             "conversation_id": "conv-002",
                             "context_token": "ctx-123",
                             "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          },
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
                           }
                         }
                       }
@@ -206,7 +213,14 @@
                           "inbox": [],
                           "capture": null,
                           "capture_payload": null,
-                          "pending_draft": null
+                          "pending_draft": null,
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": null,
+                            "expires_at": null,
+                            "restored_from_disk": false
+                          }
                         },
                         "worker": {
                           "requestId": "req-health",
@@ -265,6 +279,13 @@
                             "conversation_id": "conv-002",
                             "context_token": "ctx-123",
                             "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          },
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
                           }
                         },
                         "error": {
@@ -361,7 +382,14 @@
                           ],
                           "capture": null,
                           "capture_payload": null,
-                          "pending_draft": null
+                          "pending_draft": null,
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": null,
+                            "expires_at": null,
+                            "restored_from_disk": false
+                          }
                         },
                         "worker": {
                           "requestId": "req-inbox",
@@ -430,6 +458,13 @@
                             "conversation_id": "conv-002",
                             "context_token": "ctx-123",
                             "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          },
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
                           }
                         },
                         "error": {
@@ -532,7 +567,14 @@
                           ],
                           "capture": null,
                           "capture_payload": null,
-                          "pending_draft": null
+                          "pending_draft": null,
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": null,
+                            "expires_at": null,
+                            "restored_from_disk": false
+                          }
                         },
                         "worker": {
                           "requestId": "req-capture",
@@ -590,7 +632,14 @@
                           "inbox": [],
                           "capture": null,
                           "capture_payload": null,
-                          "pending_draft": null
+                          "pending_draft": null,
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": null,
+                            "expires_at": null,
+                            "restored_from_disk": false
+                          }
                         },
                         "error": {
                           "code": "missing_key",
@@ -651,6 +700,13 @@
                             "conversation_id": "conv-002",
                             "context_token": "ctx-123",
                             "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          },
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
                           }
                         },
                         "error": {
@@ -773,7 +829,14 @@
                               ]
                             }
                           },
-                          "pending_draft": null
+                          "pending_draft": null,
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
+                          }
                         },
                         "worker": {
                           "requestId": "req-capture",
@@ -851,6 +914,13 @@
                             "conversation_id": "conv-002",
                             "context_token": "ctx-123",
                             "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          },
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
                           }
                         },
                         "error": {
@@ -986,6 +1056,13 @@
                             "conversation_id": "conv-002",
                             "context_token": "ctx-123",
                             "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          },
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
                           }
                         },
                         "pending_draft": {
@@ -1007,7 +1084,14 @@
                           "inbox": [],
                           "capture": null,
                           "capture_payload": null,
-                          "pending_draft": null
+                          "pending_draft": null,
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": null,
+                            "expires_at": null,
+                            "restored_from_disk": false
+                          }
                         },
                         "error": {
                           "code": "missing_key",
@@ -1064,7 +1148,14 @@
                               ]
                             }
                           },
-                          "pending_draft": null
+                          "pending_draft": null,
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
+                          }
                         },
                         "error": {
                           "code": "provider_unavailable",
@@ -1125,6 +1216,13 @@
                             "conversation_id": "conv-002",
                             "context_token": "ctx-123",
                             "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          },
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
                           }
                         },
                         "error": {
@@ -1251,6 +1349,13 @@
                             "conversation_id": "conv-002",
                             "context_token": "ctx-123",
                             "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          },
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
                           }
                         },
                         "pending_draft": {
@@ -1307,7 +1412,14 @@
                               ]
                             }
                           },
-                          "pending_draft": null
+                          "pending_draft": null,
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
+                          }
                         },
                         "error": {
                           "code": "provider_unavailable",
@@ -1368,6 +1480,13 @@
                             "conversation_id": "conv-002",
                             "context_token": "ctx-123",
                             "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          },
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
                           }
                         },
                         "error": {
@@ -1494,6 +1613,13 @@
                             "conversation_id": "conv-002",
                             "context_token": "ctx-123",
                             "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          },
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
                           }
                         },
                         "pending_draft": {
@@ -1554,6 +1680,13 @@
                             "conversation_id": "conv-002",
                             "context_token": "ctx-123",
                             "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          },
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
                           }
                         },
                         "error": {
@@ -1643,7 +1776,14 @@
                           ],
                           "capture": null,
                           "capture_payload": null,
-                          "pending_draft": null
+                          "pending_draft": null,
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": null,
+                            "expires_at": null,
+                            "restored_from_disk": false
+                          }
                         },
                         "worker": {
                           "requestId": "req-reply",
@@ -1703,6 +1843,13 @@
                             "conversation_id": "conv-002",
                             "context_token": "ctx-123",
                             "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          },
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
                           }
                         },
                         "error": {
@@ -1824,7 +1971,14 @@
                               ]
                             }
                           },
-                          "pending_draft": null
+                          "pending_draft": null,
+                          "durability": {
+                            "enabled": true,
+                            "ttl_seconds": 86400,
+                            "last_updated_at": "2026-03-24T02:30:00Z",
+                            "expires_at": "2026-03-25T02:30:00Z",
+                            "restored_from_disk": false
+                          }
                         },
                         "discarded_draft": {
                           "conversation_id": "conv-002",
@@ -2557,7 +2711,8 @@
           "inbox",
           "capture",
           "capture_payload",
-          "pending_draft"
+          "pending_draft",
+          "durability"
         ],
         "properties": {
           "session_key": {
@@ -2624,6 +2779,9 @@
                 "type": "null"
               }
             ]
+          },
+          "durability": {
+            "$ref": "#/components/schemas/SemiAutoSessionDurability"
           }
         }
       },
@@ -2972,6 +3130,50 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "SemiAutoSessionDurability": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "ttl_seconds",
+          "last_updated_at",
+          "expires_at",
+          "restored_from_disk"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "last_updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "restored_from_disk": {
+            "type": "boolean"
           }
         }
       }

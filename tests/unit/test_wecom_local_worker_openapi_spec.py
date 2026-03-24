@@ -79,6 +79,7 @@ class WecomLocalWorkerOpenApiSpecTests(unittest.TestCase):
         for schema_name in [
             "SemiAutoState",
             "SemiAutoPendingDraft",
+            "SemiAutoSessionDurability",
             "SemiAutoSuccessResponse",
             "SemiAutoErrorResponse",
             "SemiAutoError",
@@ -89,6 +90,7 @@ class WecomLocalWorkerOpenApiSpecTests(unittest.TestCase):
         self.assertIn("provider", state_properties)
         self.assertIn("ownership", state_properties)
         self.assertIn("audit_trail", state_properties)
+        self.assertIn("durability", state_properties)
 
         session_request_properties = schemas["SemiAutoSessionRequest"]["properties"]
         self.assertIn("operator_id", session_request_properties)

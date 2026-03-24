@@ -154,6 +154,16 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
                 "model": "gpt-4.1",
             },
         )
+        self.assertEqual(
+            state_data["data"]["state"]["durability"],
+            {
+                "enabled": False,
+                "ttl_seconds": 86400,
+                "last_updated_at": None,
+                "expires_at": None,
+                "restored_from_disk": False,
+            },
+        )
         self.assertEqual(state_data["data"]["state"]["inbox"], [])
 
         inbox_res = await test_client.post(

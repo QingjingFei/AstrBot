@@ -138,6 +138,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         return provider, None
 
     def _build_state(self, session_key: str) -> dict[str, Any]:
+        self.service.cleanup_expired_state(session_key)
         capture_session = self.service.capture_cache.get(session_key)
         capture_payload = self.service.capture_payload_cache.get(session_key)
         pending_draft = self.service.pending_draft_cache.get(session_key)
@@ -157,6 +158,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             "provider": self._serialize_provider(provider),
             "ownership": self.service.get_ownership(session_key),
             "audit_trail": self.service.get_audit_trail(session_key),
+            "durability": self.service.get_durability(session_key),
         }
 
     @staticmethod

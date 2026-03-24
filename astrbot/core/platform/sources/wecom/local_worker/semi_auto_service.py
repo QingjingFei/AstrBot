@@ -4,7 +4,7 @@ import json
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,7 @@ DraftGenerator = Callable[..., Awaitable[str]]
 _SESSION_LOCK_PREFIX = "wecom-local-worker-semi-auto"
 _MAX_AUDIT_TRAIL_ENTRIES = 20
 _STATE_FILE_NAME = "semi_auto_sessions.json"
+_DEFAULT_STATE_TTL_SECONDS = 24 * 60 * 60
 
 
 def get_default_semi_auto_persistence_path() -> str:
@@ -29,8 +30,32 @@ def get_default_semi_auto_persistence_path() -> str:
     )
 
 
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _utc_now_iso(value: datetime | None = None) -> str:
+    current = value or _utc_now()
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    return current.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _parse_utc_datetime(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    normalized = value.strip()
+    if not normalized:
+        return None
+    if normalized.endswith("Z"):
+        normalized = f"{normalized[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 @dataclass(slots=True)
@@ -123,6 +148,27 @@ class SessionAuditEntry:
         )
 
 
+@dataclass(slots=True)
+class SessionDurability:
+    last_updated_at: str | None = None
+    restored_from_disk: bool = False
+
+    def to_persisted_dict(self) -> dict[str, str]:
+        if not self.last_updated_at:
+            return {}
+        return {"last_updated_at": self.last_updated_at}
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> SessionDurability:
+        last_updated_at = payload.get("last_updated_at")
+        return cls(
+            last_updated_at=(
+                str(last_updated_at) if last_updated_at is not None else None
+            ),
+            restored_from_disk=False,
+        )
+
+
 class SemiAutoSessionError(Exception):
     def __init__(
         self,
@@ -144,17 +190,22 @@ class LocalWorkerSemiAutoSessionService:
         client_factory=None,
         draft_generator: DraftGenerator,
         persistence_path: str | None = None,
+        state_ttl_seconds: int = _DEFAULT_STATE_TTL_SECONDS,
+        now_factory: Callable[[], datetime] | None = None,
     ) -> None:
         self._client = client
         self._client_factory = client_factory or LocalWorkerClient
         self._draft_generator = draft_generator
         self._persistence_path = persistence_path
+        self._state_ttl_seconds = max(1, int(state_ttl_seconds))
+        self._now_factory = now_factory or _utc_now
         self.capture_cache = CaptureSessionCache()
         self.inbox_cache: dict[str, list[dict[str, Any]]] = {}
         self.capture_payload_cache: dict[str, dict[str, Any]] = {}
         self.pending_draft_cache: dict[str, PendingDraft] = {}
         self.ownership_cache: dict[str, SessionOwnership] = {}
         self.audit_trail_cache: dict[str, list[SessionAuditEntry]] = {}
+        self.durability_cache: dict[str, SessionDurability] = {}
         self._load_persisted_state()
 
     def _get_client(self):
@@ -165,6 +216,68 @@ class LocalWorkerSemiAutoSessionService:
     @staticmethod
     def _build_lock_key(session_key: str) -> str:
         return f"{_SESSION_LOCK_PREFIX}:{session_key}"
+
+    def _now(self) -> datetime:
+        current = self._now_factory()
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        return current.astimezone(timezone.utc)
+
+    def _now_iso(self) -> str:
+        return _utc_now_iso(self._now())
+
+    def _session_keys(self) -> set[str]:
+        session_keys = (
+            set(self.capture_payload_cache)
+            | set(self.pending_draft_cache)
+            | set(self.ownership_cache)
+            | set(self.audit_trail_cache)
+            | set(self.durability_cache)
+        )
+        session_keys.update(self.capture_cache.keys())
+        return session_keys
+
+    def _touch_session_state(self, session_key: str) -> None:
+        if not self._persistence_path:
+            return
+        self.durability_cache[session_key] = SessionDurability(
+            last_updated_at=self._now_iso(),
+            restored_from_disk=False,
+        )
+
+    def _is_durability_expired(self, durability: SessionDurability | None) -> bool:
+        if durability is None or not durability.last_updated_at:
+            return False
+        last_updated_at = _parse_utc_datetime(durability.last_updated_at)
+        if last_updated_at is None:
+            return False
+        expires_at = last_updated_at + timedelta(seconds=self._state_ttl_seconds)
+        return expires_at <= self._now()
+
+    def _drop_session_state(self, session_key: str) -> None:
+        self.capture_cache.pop(session_key, None)
+        self.capture_payload_cache.pop(session_key, None)
+        self.pending_draft_cache.pop(session_key, None)
+        self.ownership_cache.pop(session_key, None)
+        self.audit_trail_cache.pop(session_key, None)
+        self.durability_cache.pop(session_key, None)
+
+    def cleanup_expired_state(self, session_key: str | None = None) -> None:
+        if not self._persistence_path:
+            return
+
+        session_keys = [session_key] if session_key is not None else self._session_keys()
+        expired_keys = [
+            key
+            for key in session_keys
+            if self._is_durability_expired(self.durability_cache.get(key))
+        ]
+        if not expired_keys:
+            return
+
+        for key in expired_keys:
+            self._drop_session_state(key)
+        self._persist_state()
 
     def _resolve_target(self, session_key: str, raw_target: str) -> str:
         target = raw_target.strip()
@@ -198,8 +311,26 @@ class LocalWorkerSemiAutoSessionService:
         if not isinstance(sessions, dict):
             return
 
+        rewrite_required = False
         for session_key, session_payload in sessions.items():
             if not isinstance(session_key, str) or not isinstance(session_payload, dict):
+                continue
+
+            durability_payload = session_payload.get("durability")
+            if isinstance(durability_payload, dict):
+                durability = SessionDurability.from_dict(durability_payload)
+                if not durability.last_updated_at:
+                    durability.last_updated_at = self._now_iso()
+                    rewrite_required = True
+            else:
+                durability = SessionDurability(
+                    last_updated_at=self._now_iso(),
+                    restored_from_disk=True,
+                )
+                rewrite_required = True
+
+            if self._is_durability_expired(durability):
+                rewrite_required = True
                 continue
 
             capture_payload = session_payload.get("capture")
@@ -237,14 +368,14 @@ class LocalWorkerSemiAutoSessionService:
                         -_MAX_AUDIT_TRAIL_ENTRIES:
                     ]
 
+            durability.restored_from_disk = True
+            self.durability_cache[session_key] = durability
+
+        if rewrite_required:
+            self._persist_state()
+
     def _serialize_persisted_state(self) -> dict[str, Any]:
-        session_keys = (
-            set(self.capture_payload_cache)
-            | set(self.pending_draft_cache)
-            | set(self.ownership_cache)
-            | set(self.audit_trail_cache)
-        )
-        session_keys.update(self.capture_cache.keys())
+        session_keys = self._session_keys()
 
         sessions: dict[str, dict[str, Any]] = {}
         for session_key in session_keys:
@@ -272,6 +403,12 @@ class LocalWorkerSemiAutoSessionService:
                     entry.to_dict() for entry in audit_trail[-_MAX_AUDIT_TRAIL_ENTRIES:]
                 ]
 
+            durability = self.durability_cache.get(session_key)
+            if durability is not None:
+                persisted_durability = durability.to_persisted_dict()
+                if persisted_durability:
+                    session_payload["durability"] = persisted_durability
+
             if session_payload:
                 sessions[session_key] = session_payload
 
@@ -296,15 +433,42 @@ class LocalWorkerSemiAutoSessionService:
         os.replace(temp_file, persistence_file)
 
     def get_ownership(self, session_key: str) -> dict[str, str] | None:
+        self.cleanup_expired_state(session_key)
         ownership = self.ownership_cache.get(session_key)
         if ownership is None:
             return None
         return ownership.to_dict()
 
     def get_audit_trail(self, session_key: str) -> list[dict[str, str | None]]:
+        self.cleanup_expired_state(session_key)
         return [
             entry.to_dict() for entry in self.audit_trail_cache.get(session_key) or []
         ]
+
+    def get_durability(self, session_key: str) -> dict[str, Any]:
+        self.cleanup_expired_state(session_key)
+        durability = self.durability_cache.get(session_key)
+        expires_at = None
+        last_updated_at = None
+        restored_from_disk = False
+
+        if durability is not None:
+            last_updated_at = durability.last_updated_at
+            restored_from_disk = durability.restored_from_disk
+            parsed_last_updated_at = _parse_utc_datetime(last_updated_at)
+            if parsed_last_updated_at is not None:
+                expires_at = _utc_now_iso(
+                    parsed_last_updated_at
+                    + timedelta(seconds=self._state_ttl_seconds)
+                )
+
+        return {
+            "enabled": bool(self._persistence_path),
+            "ttl_seconds": self._state_ttl_seconds,
+            "last_updated_at": last_updated_at,
+            "expires_at": expires_at,
+            "restored_from_disk": restored_from_disk,
+        }
 
     def _last_audit_action(self, session_key: str) -> str | None:
         audit_trail = self.audit_trail_cache.get(session_key) or []
@@ -327,7 +491,7 @@ class LocalWorkerSemiAutoSessionService:
             SessionAuditEntry(
                 action=action,
                 operator_id=operator_id,
-                at=_utc_now_iso(),
+                at=self._now_iso(),
                 conversation_id=conversation_id,
                 request_id=request_id,
                 status=status,
@@ -352,7 +516,7 @@ class LocalWorkerSemiAutoSessionService:
         if ownership is None:
             if not claim_if_missing or not normalized_operator_id:
                 return None
-            now = _utc_now_iso()
+            now = self._now_iso()
             ownership = SessionOwnership(
                 operator_id=normalized_operator_id,
                 acquired_at=now,
@@ -374,7 +538,7 @@ class LocalWorkerSemiAutoSessionService:
             )
 
         ownership.last_action = action
-        ownership.last_action_at = _utc_now_iso()
+        ownership.last_action_at = self._now_iso()
         return ownership
 
     async def health(self):
@@ -386,11 +550,13 @@ class LocalWorkerSemiAutoSessionService:
         return await client.scan_unread_conversations(limit=limit)
 
     async def load_inbox(self, session_key: str, *, limit: int = 10):
+        self.cleanup_expired_state(session_key)
         payload = await self.scan(limit=limit)
         self.inbox_cache[session_key] = payload.get("unreadConversations", [])
         return payload
 
     async def peek(self, session_key: str, target: str):
+        self.cleanup_expired_state(session_key)
         client = self._get_client()
         return await client.capture_conversation(
             self._resolve_target(session_key, target)
@@ -403,6 +569,7 @@ class LocalWorkerSemiAutoSessionService:
         *,
         operator_id: str | None = None,
     ) -> dict[str, Any]:
+        self.cleanup_expired_state(session_key)
         self._touch_or_claim_owner(
             session_key,
             operator_id=operator_id,
@@ -415,6 +582,7 @@ class LocalWorkerSemiAutoSessionService:
         self.capture_cache.store(session_key, build_capture_session(payload))
         self.capture_payload_cache[session_key] = payload
         self.pending_draft_cache.pop(session_key, None)
+        self._touch_session_state(session_key)
         self._persist_state()
         return payload
 
@@ -442,6 +610,7 @@ class LocalWorkerSemiAutoSessionService:
         ownership_action: str,
         audit_action: str | None = None,
     ) -> PendingDraft:
+        self.cleanup_expired_state(session_key)
         capture_payload = self.capture_payload_cache.get(session_key)
         capture_session = self.capture_cache.get(session_key)
         if capture_payload is None or capture_session is None:
@@ -484,6 +653,7 @@ class LocalWorkerSemiAutoSessionService:
                 operator_id=ownership.operator_id,
                 conversation_id=pending_draft.conversation_id,
             )
+        self._touch_session_state(session_key)
         self._persist_state()
         return pending_draft
 
@@ -536,6 +706,7 @@ class LocalWorkerSemiAutoSessionService:
         operator_id: str | None = None,
     ) -> PendingDraft:
         async with session_lock_manager.acquire_lock(self._build_lock_key(session_key)):
+            self.cleanup_expired_state(session_key)
             pending_draft = self.pending_draft_cache.get(session_key)
             if pending_draft is None:
                 raise SemiAutoSessionError(
@@ -561,11 +732,13 @@ class LocalWorkerSemiAutoSessionService:
                     operator_id=ownership.operator_id,
                     conversation_id=updated_draft.conversation_id,
                 )
+            self._touch_session_state(session_key)
             self._persist_state()
             return updated_draft
 
     async def send(self, session_key: str, *, operator_id: str | None = None):
         async with session_lock_manager.acquire_lock(self._build_lock_key(session_key)):
+            self.cleanup_expired_state(session_key)
             pending_draft = self.pending_draft_cache.get(session_key)
             if pending_draft is None:
                 if self._last_audit_action(session_key) == "send":
@@ -602,6 +775,7 @@ class LocalWorkerSemiAutoSessionService:
                     status=str(payload.get("status") or "") or None,
                 )
             self.ownership_cache.pop(session_key, None)
+            self._touch_session_state(session_key)
             self._persist_state()
             return payload
 
@@ -612,6 +786,7 @@ class LocalWorkerSemiAutoSessionService:
         operator_id: str | None = None,
     ) -> PendingDraft:
         async with session_lock_manager.acquire_lock(self._build_lock_key(session_key)):
+            self.cleanup_expired_state(session_key)
             pending_draft = self.pending_draft_cache.pop(session_key, None)
             if pending_draft is None:
                 raise SemiAutoSessionError("当前会话没有待丢弃的 draft。")
@@ -630,5 +805,6 @@ class LocalWorkerSemiAutoSessionService:
                     conversation_id=pending_draft.conversation_id,
                 )
             self.ownership_cache.pop(session_key, None)
+            self._touch_session_state(session_key)
             self._persist_state()
             return pending_draft
