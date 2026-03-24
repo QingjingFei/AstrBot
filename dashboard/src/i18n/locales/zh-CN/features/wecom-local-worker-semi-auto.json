@@ -1,0 +1,73 @@
+{
+  "title": "企业微信半自动处理台",
+  "subtitle": "在 Dashboard 里完成 inbox、预览、接手、改写和确认发送的人工闭环。",
+  "providerHint": "当前页面默认使用 AstrBot 当前启用的 Chat Completion provider，只走人工确认发送，不接入 live 自动回复链路。",
+  "actions": {
+    "refreshState": "刷新状态",
+    "refreshInbox": "刷新 Inbox",
+    "peek": "只读预览",
+    "capture": "仅捕获",
+    "pickup": "接手会话",
+    "draft": "生成草稿",
+    "saveDraft": "保存改写",
+    "send": "确认发送",
+    "discard": "丢弃草稿"
+  },
+  "inbox": {
+    "title": "待处理 Inbox",
+    "help": "先刷新 unread 列表，再选择一条会话进行预览、仅捕获或直接接手。",
+    "limit": "扫描数量",
+    "empty": "当前没有缓存的未读会话，请先刷新 Inbox。",
+    "unnamed": "未命名会话",
+    "idLabel": "会话 ID"
+  },
+  "context": {
+    "title": "当前上下文",
+    "sessionKey": "会话缓存键",
+    "previewBadge": "预览中",
+    "captureBadge": "已捕获",
+    "conversationId": "会话 ID",
+    "contextToken": "上下文 Token",
+    "capturedAt": "抓取时间",
+    "empty": "当前还没有预览或 capture 上下文。"
+  },
+  "messages": {
+    "title": "最近消息",
+    "customer": "客户",
+    "assistant": "助手",
+    "unknown": "未知",
+    "nonText": "(非文本消息)",
+    "empty": "暂无可展示的消息。"
+  },
+  "draft": {
+    "title": "回复草稿",
+    "operatorInstruction": "操作员指令",
+    "operatorInstructionHint": "可选，比如：请简短、先确认预算、避免承诺时效。",
+    "editorLabel": "待发送文本",
+    "empty": "当前没有待编辑的草稿。可先接手会话，或先仅捕获再生成草稿。",
+    "syncHint": "如果你直接改了下方文本，发送前页面会先保存改写。"
+  },
+  "worker": {
+    "title": "最近一次 Worker 响应",
+    "action": "动作",
+    "requestId": "请求 ID",
+    "status": "状态",
+    "empty": "尚未调用 local worker。"
+  },
+  "feedback": {
+    "stateRefreshed": "状态已刷新",
+    "inboxLoaded": "Inbox 已刷新",
+    "previewLoaded": "预览已加载",
+    "captureLoaded": "上下文已捕获",
+    "draftReady": "草稿已生成",
+    "draftSaved": "草稿改写已保存",
+    "sent": "草稿已发送",
+    "discarded": "草稿已丢弃"
+  },
+  "errors": {
+    "generic": "请求失败，请稍后重试。",
+    "state": "加载当前状态失败。",
+    "emptyDraft": "发送前请先填写草稿内容。",
+    "noPendingDraft": "当前没有待发送的草稿。"
+  }
+}

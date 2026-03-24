@@ -92,6 +92,11 @@ const MainRoutes = {
       component: () => import('@/views/TracePage.vue')
     },
     {
+      name: 'WecomLocalWorkerSemiAuto',
+      path: '/wecom-local-worker',
+      component: () => import('@/views/WecomLocalWorkerPage.vue')
+    },
+    {
       name: 'NativeKnowledgeBase',
       path: '/knowledge-base',
       component: () => import('@/views/knowledge-base/index.vue'),

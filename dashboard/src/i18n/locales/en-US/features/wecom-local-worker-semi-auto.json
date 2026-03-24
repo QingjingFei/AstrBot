@@ -1,0 +1,73 @@
+{
+  "title": "WeCom Semi-Auto Console",
+  "subtitle": "Handle inbox, preview, pickup, edit, and explicit send inside the Dashboard.",
+  "providerHint": "This page uses the currently enabled AstrBot Chat Completion provider and keeps the flow manual-only. No live auto-reply chain is connected here.",
+  "actions": {
+    "refreshState": "Refresh State",
+    "refreshInbox": "Refresh Inbox",
+    "peek": "Peek",
+    "capture": "Capture",
+    "pickup": "Pickup",
+    "draft": "Draft Reply",
+    "saveDraft": "Save Edit",
+    "send": "Send",
+    "discard": "Discard"
+  },
+  "inbox": {
+    "title": "Operator Inbox",
+    "help": "Refresh unread conversations first, then preview, capture, or pick up one conversation.",
+    "limit": "Scan Limit",
+    "empty": "No cached unread conversations yet. Refresh the inbox first.",
+    "unnamed": "Unnamed conversation",
+    "idLabel": "Conversation ID"
+  },
+  "context": {
+    "title": "Current Context",
+    "sessionKey": "Session Cache Key",
+    "previewBadge": "Preview",
+    "captureBadge": "Captured",
+    "conversationId": "Conversation ID",
+    "contextToken": "Context Token",
+    "capturedAt": "Captured At",
+    "empty": "There is no preview or captured context yet."
+  },
+  "messages": {
+    "title": "Recent Messages",
+    "customer": "Customer",
+    "assistant": "Assistant",
+    "unknown": "Unknown",
+    "nonText": "(non-text message)",
+    "empty": "No recent messages to display."
+  },
+  "draft": {
+    "title": "Reply Draft",
+    "operatorInstruction": "Operator Instruction",
+    "operatorInstructionHint": "Optional, for example: keep it short, confirm the budget first, avoid timeline promises.",
+    "editorLabel": "Reply Text",
+    "empty": "There is no editable draft yet. Pick up a conversation first, or capture one and then draft.",
+    "syncHint": "If you change the text below, the page will save your edit before sending."
+  },
+  "worker": {
+    "title": "Latest Worker Response",
+    "action": "Action",
+    "requestId": "Request ID",
+    "status": "Status",
+    "empty": "The local worker has not been called yet."
+  },
+  "feedback": {
+    "stateRefreshed": "State refreshed.",
+    "inboxLoaded": "Inbox refreshed.",
+    "previewLoaded": "Preview loaded.",
+    "captureLoaded": "Context captured.",
+    "draftReady": "Draft generated.",
+    "draftSaved": "Draft edit saved.",
+    "sent": "Draft sent.",
+    "discarded": "Draft discarded."
+  },
+  "errors": {
+    "generic": "Request failed. Please try again.",
+    "state": "Failed to load current state.",
+    "emptyDraft": "Please enter draft text before sending.",
+    "noPendingDraft": "There is no pending draft to send."
+  }
+}

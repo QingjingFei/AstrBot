@@ -1,0 +1,651 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue';
+import axios from 'axios';
+
+import { useModuleI18n } from '@/i18n/composables';
+import {
+  getRecentMessages,
+  normalizeSemiAutoState,
+  resolveConversationPrimaryText,
+  resolveConversationTarget,
+} from '@/utils/wecomSemiAutoState.mjs';
+
+const { tm } = useModuleI18n('features/wecom-local-worker-semi-auto');
+
+const API_BASE = '/api/wecom/local-worker/semi-auto';
+
+const sessionState = ref(normalizeSemiAutoState());
+const preview = ref(null);
+const lastAction = ref('');
+const lastWorkerPayload = ref(null);
+const busyAction = ref('');
+const lastError = ref('');
+const inboxLimit = ref(10);
+const operatorInstruction = ref('');
+const draftText = ref('');
+const snackbar = ref({
+  show: false,
+  color: 'success',
+  message: '',
+});
+
+const inboxEntries = computed(() =>
+  sessionState.value.inbox.map((conversation, index) => ({
+    index: index + 1,
+    target: resolveConversationTarget(conversation),
+    primaryText:
+      resolveConversationPrimaryText(conversation) || tm('inbox.unnamed'),
+    conversationId: conversation?.conversationId || '',
+  })),
+);
+
+const activeContext = computed(() => {
+  if (preview.value) {
+    return {
+      mode: 'preview',
+      conversationId: preview.value.conversation_id || '',
+      contextToken: preview.value.context_token || '',
+      capturedAt: '',
+      recentMessages: Array.isArray(preview.value.recent_messages)
+        ? preview.value.recent_messages
+        : [],
+    };
+  }
+
+  if (sessionState.value.capture) {
+    return {
+      mode: 'capture',
+      conversationId: sessionState.value.capture.conversationId || '',
+      contextToken: sessionState.value.capture.contextToken || '',
+      capturedAt: sessionState.value.capture.capturedAt || '',
+      recentMessages: getRecentMessages(sessionState.value.capture_payload),
+    };
+  }
+
+  return null;
+});
+
+const formattedWorkerPayload = computed(() => {
+  if (!lastWorkerPayload.value) {
+    return '';
+  }
+  return JSON.stringify(lastWorkerPayload.value, null, 2);
+});
+
+const hasPendingDraft = computed(() => Boolean(sessionState.value.pending_draft));
+
+const isBusy = (action) => busyAction.value === action;
+
+const showSnackbar = (message, color = 'success') => {
+  snackbar.value = {
+    show: true,
+    color,
+    message,
+  };
+};
+
+const getErrorMessage = (error, fallback) =>
+  error?.response?.data?.message || error?.message || fallback;
+
+const updateState = (rawState) => {
+  sessionState.value = normalizeSemiAutoState(rawState);
+  draftText.value = sessionState.value.pending_draft?.reply_text || '';
+};
+
+const requestState = async () => {
+  const response = await axios.get(`${API_BASE}/state`);
+  if (response.data?.status !== 'ok') {
+    throw new Error(response.data?.message || tm('errors.state'));
+  }
+  return response.data.data?.state;
+};
+
+const runAction = async (
+  actionName,
+  requestFactory,
+  {
+    successMessageKey = '',
+    preservePreview = false,
+  } = {},
+) => {
+  busyAction.value = actionName;
+  lastError.value = '';
+
+  try {
+    const response = await requestFactory();
+    if (response.data?.status !== 'ok') {
+      throw new Error(response.data?.message || tm('errors.generic'));
+    }
+
+    const data = response.data?.data || {};
+    updateState(data.state);
+    lastAction.value = data.action || actionName;
+    lastWorkerPayload.value = data.worker || null;
+    preview.value = preservePreview ? data.preview || preview.value : data.preview || null;
+
+    if (successMessageKey) {
+      showSnackbar(tm(successMessageKey));
+    }
+
+    return data;
+  } catch (error) {
+    const message = getErrorMessage(error, tm('errors.generic'));
+    lastError.value = message;
+    showSnackbar(message, 'error');
+    return null;
+  } finally {
+    busyAction.value = '';
+  }
+};
+
+const refreshState = async ({ showToast = false } = {}) => {
+  busyAction.value = 'state';
+  lastError.value = '';
+  try {
+    const rawState = await requestState();
+    updateState(rawState);
+    preview.value = null;
+    if (showToast) {
+      showSnackbar(tm('feedback.stateRefreshed'));
+    }
+  } catch (error) {
+    const message = getErrorMessage(error, tm('errors.state'));
+    lastError.value = message;
+    showSnackbar(message, 'error');
+  } finally {
+    busyAction.value = '';
+  }
+};
+
+const loadInbox = async ({ showToast = true } = {}) =>
+  runAction(
+    'inbox',
+    () =>
+      axios.post(`${API_BASE}/inbox`, {
+        limit: inboxLimit.value,
+      }),
+    {
+      successMessageKey: showToast ? 'feedback.inboxLoaded' : '',
+      preservePreview: true,
+    },
+  );
+
+const peekConversation = async (target) =>
+  runAction(
+    'peek',
+    () =>
+      axios.post(`${API_BASE}/peek`, {
+        target,
+      }),
+    {
+      successMessageKey: 'feedback.previewLoaded',
+    },
+  );
+
+const captureConversation = async (target) =>
+  runAction(
+    'capture',
+    () =>
+      axios.post(`${API_BASE}/capture`, {
+        conversation_id: target,
+      }),
+    {
+      successMessageKey: 'feedback.captureLoaded',
+    },
+  );
+
+const pickupConversation = async (target) =>
+  runAction(
+    'pickup',
+    () =>
+      axios.post(`${API_BASE}/pickup`, {
+        target,
+        operator_instruction: operatorInstruction.value,
+      }),
+    {
+      successMessageKey: 'feedback.draftReady',
+    },
+  );
+
+const draftReply = async () =>
+  runAction(
+    'draft',
+    () =>
+      axios.post(`${API_BASE}/draft`, {
+        operator_instruction: operatorInstruction.value,
+      }),
+    {
+      successMessageKey: 'feedback.draftReady',
+    },
+  );
+
+const saveDraftEdit = async ({ silent = false } = {}) => {
+  if (!draftText.value.trim()) {
+    const message = tm('errors.emptyDraft');
+    lastError.value = message;
+    if (!silent) {
+      showSnackbar(message, 'error');
+    }
+    return false;
+  }
+
+  const data = await runAction(
+    'edit',
+    () =>
+      axios.post(`${API_BASE}/edit`, {
+        reply_text: draftText.value,
+      }),
+    {
+      successMessageKey: silent ? '' : 'feedback.draftSaved',
+    },
+  );
+  return Boolean(data);
+};
+
+const sendDraft = async () => {
+  if (!hasPendingDraft.value) {
+    const message = tm('errors.noPendingDraft');
+    lastError.value = message;
+    showSnackbar(message, 'error');
+    return;
+  }
+
+  if (
+    draftText.value.trim() !==
+    (sessionState.value.pending_draft?.reply_text || '').trim()
+  ) {
+    const saved = await saveDraftEdit({ silent: true });
+    if (!saved) {
+      return;
+    }
+  }
+
+  const data = await runAction(
+    'send',
+    () =>
+      axios.post(`${API_BASE}/send`, {}),
+    {
+      successMessageKey: 'feedback.sent',
+    },
+  );
+  return data;
+};
+
+const discardDraft = async () =>
+  runAction(
+    'discard',
+    () =>
+      axios.post(`${API_BASE}/discard`, {}),
+    {
+      successMessageKey: 'feedback.discarded',
+      preservePreview: true,
+    },
+  );
+
+const formatMessageRole = (role) => {
+  if (role === 'customer') {
+    return tm('messages.customer');
+  }
+  if (role === 'assistant') {
+    return tm('messages.assistant');
+  }
+  return tm('messages.unknown');
+};
+
+const formatMessageText = (message) => {
+  const text = typeof message?.text === 'string' ? message.text.trim() : '';
+  return text || tm('messages.nonText');
+};
+
+const initializePage = async () => {
+  await refreshState();
+  await loadInbox({ showToast: false });
+};
+
+onMounted(() => {
+  initializePage();
+});
+</script>
+
+<template>
+  <div class="wecom-semi-auto-page">
+    <v-row class="align-center mb-4" dense>
+      <v-col cols="12" md="8">
+        <h1 class="text-h3 font-weight-bold mb-2">
+          <v-icon color="primary" class="me-2">mdi-account-voice</v-icon>
+          {{ tm('title') }}
+        </h1>
+        <p class="text-subtitle-1 text-medium-emphasis mb-0">
+          {{ tm('subtitle') }}
+        </p>
+      </v-col>
+      <v-col cols="12" md="4" class="d-flex flex-wrap justify-md-end ga-2">
+        <v-btn
+          color="primary"
+          prepend-icon="mdi-refresh"
+          variant="tonal"
+          :loading="isBusy('state')"
+          @click="refreshState({ showToast: true })"
+        >
+          {{ tm('actions.refreshState') }}
+        </v-btn>
+        <v-btn
+          color="secondary"
+          prepend-icon="mdi-inbox-arrow-down"
+          variant="tonal"
+          :loading="isBusy('inbox')"
+          @click="loadInbox()"
+        >
+          {{ tm('actions.refreshInbox') }}
+        </v-btn>
+      </v-col>
+    </v-row>
+
+    <v-alert type="info" variant="tonal" class="mb-4">
+      {{ tm('providerHint') }}
+    </v-alert>
+
+    <v-alert
+      v-if="lastError"
+      type="error"
+      variant="tonal"
+      class="mb-4"
+      closable
+      @click:close="lastError = ''"
+    >
+      {{ lastError }}
+    </v-alert>
+
+    <v-row dense>
+      <v-col cols="12" lg="4">
+        <v-card class="h-100" variant="outlined">
+          <v-card-title class="d-flex align-center justify-space-between flex-wrap ga-3">
+            <div>
+              <div class="text-h5">{{ tm('inbox.title') }}</div>
+              <div class="text-caption text-medium-emphasis">
+                {{ tm('inbox.help') }}
+              </div>
+            </div>
+            <v-text-field
+              v-model.number="inboxLimit"
+              type="number"
+              min="1"
+              max="50"
+              hide-details
+              density="compact"
+              variant="solo-filled"
+              class="wecom-inbox-limit"
+              :label="tm('inbox.limit')"
+            />
+          </v-card-title>
+          <v-divider />
+          <v-list v-if="inboxEntries.length" lines="two">
+            <v-list-item
+              v-for="entry in inboxEntries"
+              :key="`${entry.index}-${entry.target || entry.conversationId}`"
+            >
+              <template #prepend>
+                <v-avatar color="primary" variant="tonal" size="32">
+                  {{ entry.index }}
+                </v-avatar>
+              </template>
+              <v-list-item-title>{{ entry.primaryText }}</v-list-item-title>
+              <v-list-item-subtitle>
+                {{ tm('inbox.idLabel') }}: {{ entry.conversationId || '-' }}
+              </v-list-item-subtitle>
+              <template #append>
+                <div class="d-flex flex-wrap justify-end ga-2">
+                  <v-btn
+                    size="small"
+                    variant="text"
+                    color="info"
+                    :disabled="!entry.target"
+                    :loading="isBusy('peek')"
+                    @click="peekConversation(entry.target)"
+                  >
+                    {{ tm('actions.peek') }}
+                  </v-btn>
+                  <v-btn
+                    size="small"
+                    variant="text"
+                    color="secondary"
+                    :disabled="!entry.target"
+                    :loading="isBusy('capture')"
+                    @click="captureConversation(entry.target)"
+                  >
+                    {{ tm('actions.capture') }}
+                  </v-btn>
+                  <v-btn
+                    size="small"
+                    variant="tonal"
+                    color="primary"
+                    :disabled="!entry.target"
+                    :loading="isBusy('pickup')"
+                    @click="pickupConversation(entry.target)"
+                  >
+                    {{ tm('actions.pickup') }}
+                  </v-btn>
+                </div>
+              </template>
+            </v-list-item>
+          </v-list>
+          <v-card-text v-else class="text-medium-emphasis">
+            {{ tm('inbox.empty') }}
+          </v-card-text>
+        </v-card>
+      </v-col>
+
+      <v-col cols="12" lg="8">
+        <v-card class="mb-4" variant="outlined">
+          <v-card-title class="d-flex align-center justify-space-between flex-wrap ga-3">
+            <div>
+              <div class="text-h5">{{ tm('context.title') }}</div>
+              <div class="text-caption text-medium-emphasis">
+                {{ tm('context.sessionKey') }}: {{ sessionState.session_key || '-' }}
+              </div>
+            </div>
+            <v-chip
+              v-if="activeContext"
+              :color="activeContext.mode === 'preview' ? 'info' : 'success'"
+              variant="tonal"
+            >
+              {{
+                activeContext.mode === 'preview'
+                  ? tm('context.previewBadge')
+                  : tm('context.captureBadge')
+              }}
+            </v-chip>
+          </v-card-title>
+          <v-divider />
+          <v-card-text v-if="activeContext">
+            <v-row dense class="mb-3">
+              <v-col cols="12" md="4">
+                <div class="text-caption text-medium-emphasis">
+                  {{ tm('context.conversationId') }}
+                </div>
+                <div class="text-body-1">{{ activeContext.conversationId || '-' }}</div>
+              </v-col>
+              <v-col cols="12" md="4">
+                <div class="text-caption text-medium-emphasis">
+                  {{ tm('context.contextToken') }}
+                </div>
+                <div class="text-body-1">{{ activeContext.contextToken || '-' }}</div>
+              </v-col>
+              <v-col cols="12" md="4">
+                <div class="text-caption text-medium-emphasis">
+                  {{ tm('context.capturedAt') }}
+                </div>
+                <div class="text-body-1">{{ activeContext.capturedAt || '-' }}</div>
+              </v-col>
+            </v-row>
+
+            <div class="text-subtitle-1 font-weight-medium mb-2">
+              {{ tm('messages.title') }}
+            </div>
+            <v-list
+              v-if="activeContext.recentMessages.length"
+              class="wecom-message-list"
+              lines="two"
+            >
+              <v-list-item
+                v-for="(message, index) in activeContext.recentMessages"
+                :key="`${message.role || 'unknown'}-${index}`"
+              >
+                <template #prepend>
+                  <v-chip size="small" variant="tonal" color="primary">
+                    {{ formatMessageRole(message.role) }}
+                  </v-chip>
+                </template>
+                <v-list-item-title class="text-wrap">
+                  {{ formatMessageText(message) }}
+                </v-list-item-title>
+              </v-list-item>
+            </v-list>
+            <div v-else class="text-medium-emphasis">
+              {{ tm('messages.empty') }}
+            </div>
+          </v-card-text>
+          <v-card-text v-else class="text-medium-emphasis">
+            {{ tm('context.empty') }}
+          </v-card-text>
+        </v-card>
+
+        <v-card class="mb-4" variant="outlined">
+          <v-card-title class="d-flex align-center justify-space-between flex-wrap ga-3">
+            <div>
+              <div class="text-h5">{{ tm('draft.title') }}</div>
+              <div class="text-caption text-medium-emphasis">
+                {{ tm('draft.syncHint') }}
+              </div>
+            </div>
+            <div class="d-flex flex-wrap ga-2">
+              <v-btn
+                color="primary"
+                variant="tonal"
+                prepend-icon="mdi-text-box-edit-outline"
+                :loading="isBusy('draft')"
+                @click="draftReply()"
+              >
+                {{ tm('actions.draft') }}
+              </v-btn>
+              <v-btn
+                color="secondary"
+                variant="tonal"
+                prepend-icon="mdi-content-save-outline"
+                :disabled="!hasPendingDraft"
+                :loading="isBusy('edit')"
+                @click="saveDraftEdit()"
+              >
+                {{ tm('actions.saveDraft') }}
+              </v-btn>
+              <v-btn
+                color="success"
+                variant="flat"
+                prepend-icon="mdi-send"
+                :disabled="!hasPendingDraft"
+                :loading="isBusy('send')"
+                @click="sendDraft"
+              >
+                {{ tm('actions.send') }}
+              </v-btn>
+              <v-btn
+                color="error"
+                variant="text"
+                prepend-icon="mdi-delete-outline"
+                :disabled="!hasPendingDraft"
+                :loading="isBusy('discard')"
+                @click="discardDraft()"
+              >
+                {{ tm('actions.discard') }}
+              </v-btn>
+            </div>
+          </v-card-title>
+          <v-divider />
+          <v-card-text>
+            <v-text-field
+              v-model="operatorInstruction"
+              :label="tm('draft.operatorInstruction')"
+              :hint="tm('draft.operatorInstructionHint')"
+              persistent-hint
+              variant="solo-filled"
+              flat
+              class="mb-4"
+            />
+            <v-textarea
+              v-model="draftText"
+              :label="tm('draft.editorLabel')"
+              auto-grow
+              min-rows="6"
+              max-rows="14"
+              variant="outlined"
+              :placeholder="tm('draft.empty')"
+            />
+          </v-card-text>
+        </v-card>
+
+        <v-card variant="outlined">
+          <v-card-title class="text-h5">
+            {{ tm('worker.title') }}
+          </v-card-title>
+          <v-divider />
+          <v-card-text v-if="lastAction || lastWorkerPayload">
+            <div class="d-flex flex-wrap ga-2 mb-3">
+              <v-chip v-if="lastAction" color="primary" variant="tonal">
+                {{ tm('worker.action') }}: {{ lastAction }}
+              </v-chip>
+              <v-chip
+                v-if="lastWorkerPayload?.requestId"
+                color="info"
+                variant="tonal"
+              >
+                {{ tm('worker.requestId') }}: {{ lastWorkerPayload.requestId }}
+              </v-chip>
+              <v-chip
+                v-if="lastWorkerPayload?.status"
+                color="success"
+                variant="tonal"
+              >
+                {{ tm('worker.status') }}: {{ lastWorkerPayload.status }}
+              </v-chip>
+            </div>
+            <pre class="wecom-worker-json">{{ formattedWorkerPayload }}</pre>
+          </v-card-text>
+          <v-card-text v-else class="text-medium-emphasis">
+            {{ tm('worker.empty') }}
+          </v-card-text>
+        </v-card>
+      </v-col>
+    </v-row>
+
+    <v-snackbar v-model="snackbar.show" :color="snackbar.color" :timeout="2500">
+      {{ snackbar.message }}
+    </v-snackbar>
+  </div>
+</template>
+
+<style scoped>
+.wecom-semi-auto-page {
+  padding: 8px;
+}
+
+.wecom-inbox-limit {
+  max-width: 140px;
+}
+
+.wecom-message-list {
+  background: transparent;
+  border: 1px solid rgba(99, 102, 241, 0.12);
+  border-radius: 12px;
+}
+
+.wecom-worker-json {
+  margin: 0;
+  padding: 16px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.04);
+  font-size: 12px;
+  line-height: 1.5;
+}
+</style>
