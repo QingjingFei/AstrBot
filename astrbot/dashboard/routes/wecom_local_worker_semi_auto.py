@@ -76,7 +76,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
     async def _resolve_provider(
         self,
         payload: dict[str, Any] | None = None,
-    ) -> tuple[Any | None, str | None]:
+    ) -> tuple[Any | None, dict[str, Any] | None]:
         raw_payload = payload or {}
         raw_provider_id = raw_payload.get("provider_id")
         provider_id = (
@@ -86,14 +86,28 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         if provider_id:
             provider = await provider_manager.get_provider_by_id(provider_id)
             if provider is None:
-                return None, f"provider_id not found: {provider_id}"
+                return (
+                    None,
+                    {
+                        "code": "provider_not_found",
+                        "message": f"provider_id not found: {provider_id}",
+                        "details": {"provider_id": provider_id},
+                    },
+                )
             return provider, None
 
         provider = provider_manager.get_using_provider(ProviderType.CHAT_COMPLETION)
         if provider is None:
             return (
                 None,
-                "当前会话没有可用的对话模型 provider，请先在 AstrBot 中配置 Chat Completion provider。",
+                {
+                    "code": "provider_unavailable",
+                    "message": (
+                        "当前会话没有可用的对话模型 provider，请先在 AstrBot 中配置 "
+                        "Chat Completion provider。"
+                    ),
+                    "details": {"provider_type": ProviderType.CHAT_COMPLETION.value},
+                },
             )
         return provider, None
 
@@ -129,17 +143,47 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         return Response().ok(data).__dict__
 
     @staticmethod
-    def _error(message: str, *, data: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _build_error_details(
+        *,
+        code: str,
+        details: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        error: dict[str, Any] = {"code": code}
+        if details:
+            error["details"] = details
+        return error
+
+    def _error(
+        self,
+        message: str,
+        *,
+        action: str,
+        code: str,
+        session_key: str | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         resp = Response().error(message)
-        if data is not None:
-            resp.data = data
+        resp.data = {
+            "action": action,
+            "error": self._build_error_details(code=code, details=details),
+        }
+        if session_key is not None:
+            resp.data["state"] = self._build_state(session_key)
         return resp.__dict__
 
-    @staticmethod
-    def _request_error(error: LocalWorkerRequestError) -> dict[str, Any]:
-        return WecomLocalWorkerSemiAutoRoute._error(
+    def _request_error(
+        self,
+        *,
+        action: str,
+        session_key: str,
+        error: LocalWorkerRequestError,
+    ) -> dict[str, Any]:
+        return self._error(
             f"Local worker request failed: {error.reason}",
-            data={
+            action=action,
+            code="local_worker_request_failed",
+            session_key=session_key,
+            details={
                 "status_code": error.status_code,
                 "reason": error.reason,
                 "request_id": error.request_id,
@@ -149,7 +193,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
 
     async def get_state(self):
         session_key = self._resolve_session_key()
-        return Response().ok({"state": self._build_state(session_key)}).__dict__
+        return self._ok(action="state", state=self._build_state(session_key))
 
     async def health(self):
         session_key = self._resolve_session_key(
@@ -158,9 +202,18 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         try:
             payload = await self.service.health()
         except ValueError as error:
-            return self._error(str(error))
+            return self._error(
+                str(error),
+                action="health",
+                code="invalid_request",
+                session_key=session_key,
+            )
         except LocalWorkerRequestError as error:
-            return self._request_error(error)
+            return self._request_error(
+                action="health",
+                session_key=session_key,
+                error=error,
+            )
         return self._ok(
             action="health",
             state=self._build_state(session_key),
@@ -174,9 +227,18 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         try:
             worker_payload = await self.service.load_inbox(session_key, limit=limit)
         except ValueError as error:
-            return self._error(str(error))
+            return self._error(
+                str(error),
+                action="inbox",
+                code="invalid_request",
+                session_key=session_key,
+            )
         except LocalWorkerRequestError as error:
-            return self._request_error(error)
+            return self._request_error(
+                action="inbox",
+                session_key=session_key,
+                error=error,
+            )
         return self._ok(
             action="inbox",
             state=self._build_state(session_key),
@@ -190,13 +252,28 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             payload.get("target") or payload.get("conversation_id") or ""
         ).strip()
         if not target:
-            return self._error("Missing key: target")
+            return self._error(
+                "Missing key: target",
+                action="peek",
+                code="missing_key",
+                session_key=session_key,
+                details={"field": "target"},
+            )
         try:
             worker_payload = await self.service.peek(session_key, target)
         except ValueError as error:
-            return self._error(str(error))
+            return self._error(
+                str(error),
+                action="peek",
+                code="invalid_request",
+                session_key=session_key,
+            )
         except LocalWorkerRequestError as error:
-            return self._request_error(error)
+            return self._request_error(
+                action="peek",
+                session_key=session_key,
+                error=error,
+            )
         return self._ok(
             action="peek",
             state=self._build_state(session_key),
@@ -209,13 +286,28 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         session_key = self._resolve_session_key(payload)
         conversation_id = str(payload.get("conversation_id") or "").strip()
         if not conversation_id:
-            return self._error("Missing key: conversation_id")
+            return self._error(
+                "Missing key: conversation_id",
+                action="capture",
+                code="missing_key",
+                session_key=session_key,
+                details={"field": "conversation_id"},
+            )
         try:
             worker_payload = await self.service.capture(session_key, conversation_id)
         except ValueError as error:
-            return self._error(str(error))
+            return self._error(
+                str(error),
+                action="capture",
+                code="invalid_request",
+                session_key=session_key,
+            )
         except LocalWorkerRequestError as error:
-            return self._request_error(error)
+            return self._request_error(
+                action="capture",
+                session_key=session_key,
+                error=error,
+            )
         return self._ok(
             action="capture",
             state=self._build_state(session_key),
@@ -229,11 +321,23 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             payload.get("target") or payload.get("conversation_id") or ""
         ).strip()
         if not target:
-            return self._error("Missing key: target")
+            return self._error(
+                "Missing key: target",
+                action="pickup",
+                code="missing_key",
+                session_key=session_key,
+                details={"field": "target"},
+            )
 
         provider, provider_error = await self._resolve_provider(payload)
         if provider_error:
-            return self._error(provider_error)
+            return self._error(
+                provider_error["message"],
+                action="pickup",
+                code=provider_error["code"],
+                session_key=session_key,
+                details=provider_error.get("details"),
+            )
 
         try:
             pending_draft = await self.service.pickup(
@@ -243,14 +347,32 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 operator_instruction=str(payload.get("operator_instruction") or ""),
             )
         except ValueError as error:
-            return self._error(str(error))
+            return self._error(
+                str(error),
+                action="pickup",
+                code="invalid_request",
+                session_key=session_key,
+            )
         except LocalWorkerRequestError as error:
-            return self._request_error(error)
+            return self._request_error(
+                action="pickup",
+                session_key=session_key,
+                error=error,
+            )
         except SemiAutoSessionError as error:
-            return self._error(str(error))
+            return self._error(
+                str(error),
+                action="pickup",
+                code="session_error",
+                session_key=session_key,
+            )
         except Exception as error:
             return self._error(
-                f"Local worker semi-auto draft 生成失败。\n- error: {error}"
+                f"Local worker semi-auto draft 生成失败。\n- error: {error}",
+                action="pickup",
+                code="draft_generation_failed",
+                session_key=session_key,
+                details={"exception": str(error)},
             )
 
         return self._ok(
@@ -264,7 +386,13 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         session_key = self._resolve_session_key(payload)
         provider, provider_error = await self._resolve_provider(payload)
         if provider_error:
-            return self._error(provider_error)
+            return self._error(
+                provider_error["message"],
+                action="draft",
+                code=provider_error["code"],
+                session_key=session_key,
+                details=provider_error.get("details"),
+            )
 
         try:
             pending_draft = await self.service.draft(
@@ -273,10 +401,19 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 operator_instruction=str(payload.get("operator_instruction") or ""),
             )
         except SemiAutoSessionError as error:
-            return self._error(str(error))
+            return self._error(
+                str(error),
+                action="draft",
+                code="session_error",
+                session_key=session_key,
+            )
         except Exception as error:
             return self._error(
-                f"Local worker semi-auto draft 生成失败。\n- error: {error}"
+                f"Local worker semi-auto draft 生成失败。\n- error: {error}",
+                action="draft",
+                code="draft_generation_failed",
+                session_key=session_key,
+                details={"exception": str(error)},
             )
 
         return self._ok(
@@ -290,12 +427,23 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         session_key = self._resolve_session_key(payload)
         reply_text = str(payload.get("reply_text") or "").strip()
         if not reply_text:
-            return self._error("Missing key: reply_text")
+            return self._error(
+                "Missing key: reply_text",
+                action="edit",
+                code="missing_key",
+                session_key=session_key,
+                details={"field": "reply_text"},
+            )
 
         try:
             pending_draft = self.service.edit(session_key, reply_text)
         except SemiAutoSessionError as error:
-            return self._error(str(error))
+            return self._error(
+                str(error),
+                action="edit",
+                code="session_error",
+                session_key=session_key,
+            )
 
         return self._ok(
             action="edit",
@@ -309,11 +457,25 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         try:
             worker_payload = await self.service.send(session_key)
         except ValueError as error:
-            return self._error(str(error))
+            return self._error(
+                str(error),
+                action="send",
+                code="invalid_request",
+                session_key=session_key,
+            )
         except LocalWorkerRequestError as error:
-            return self._request_error(error)
+            return self._request_error(
+                action="send",
+                session_key=session_key,
+                error=error,
+            )
         except SemiAutoSessionError as error:
-            return self._error(str(error))
+            return self._error(
+                str(error),
+                action="send",
+                code="session_error",
+                session_key=session_key,
+            )
         return self._ok(
             action="send",
             state=self._build_state(session_key),
@@ -326,7 +488,12 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         try:
             discarded = self.service.discard(session_key)
         except SemiAutoSessionError as error:
-            return self._error(str(error))
+            return self._error(
+                str(error),
+                action="discard",
+                code="session_error",
+                session_key=session_key,
+            )
         return self._ok(
             action="discard",
             state=self._build_state(session_key),

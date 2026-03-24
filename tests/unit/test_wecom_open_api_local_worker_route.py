@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from quart import Quart, g
 
 from astrbot.core.platform.sources.wecom.local_worker import (
+    LocalWorkerRequestError,
     LocalWorkerSemiAutoSessionService,
 )
 from astrbot.dashboard.routes.route import RouteContext
@@ -167,6 +168,7 @@ class OpenApiWecomLocalWorkerRouteTests(unittest.IsolatedAsyncioTestCase):
         )
         state_data = await state_res.get_json()
         self.assertEqual(state_data["status"], "ok")
+        self.assertEqual(state_data["data"]["action"], "state")
         self.assertEqual(
             state_data["data"]["state"]["session_key"],
             "openapi:wecom-local-worker:api_key:key-001",
@@ -256,3 +258,68 @@ class OpenApiWecomLocalWorkerRouteTests(unittest.IsolatedAsyncioTestCase):
             state_data["data"]["state"]["inbox"][0]["conversationId"],
             "conv-external",
         )
+
+    async def test_send_route_returns_structured_local_worker_error_payload(
+        self,
+    ) -> None:
+        module = load_openapi_route_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        class FailingReplyClient(FakeClient):
+            async def reply_in_conversation(
+                self,
+                *,
+                conversation_id,
+                reply_text,
+                expected_context_token,
+            ):
+                del conversation_id, reply_text, expected_context_token
+                raise LocalWorkerRequestError(
+                    status_code=409,
+                    reason="context-token-mismatch",
+                    request_id="req-stale",
+                    payload={
+                        "requestId": "req-stale",
+                        "reason": "context-token-mismatch",
+                    },
+                )
+
+        service = LocalWorkerSemiAutoSessionService(
+            client=FailingReplyClient(),
+            draft_generator=fake_draft_generator,
+        )
+        app = build_test_app(
+            route_cls=module.OpenApiWecomLocalWorkerSemiAutoRoute,
+            service=service,
+            provider_manager=FakeProviderManager(provider=object()),
+        )
+        test_client = app.test_client()
+
+        pickup_res = await test_client.post(
+            "/api/v1/im/wecom/local-worker/semi-auto/pickup",
+            json={"target": "客户A"},
+        )
+        pickup_data = await pickup_res.get_json()
+        self.assertEqual(pickup_data["status"], "ok")
+
+        send_res = await test_client.post(
+            "/api/v1/im/wecom/local-worker/semi-auto/send",
+            json={},
+        )
+        send_data = await send_res.get_json()
+        self.assertEqual(send_data["status"], "error")
+        self.assertEqual(send_data["data"]["action"], "send")
+        self.assertEqual(
+            send_data["data"]["error"]["code"],
+            "local_worker_request_failed",
+        )
+        self.assertEqual(
+            send_data["data"]["error"]["details"]["reason"],
+            "context-token-mismatch",
+        )
+        self.assertEqual(
+            send_data["data"]["error"]["details"]["request_id"],
+            "req-stale",
+        )
+        self.assertIsNotNone(send_data["data"]["state"]["pending_draft"])

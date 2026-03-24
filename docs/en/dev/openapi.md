@@ -66,6 +66,73 @@ These endpoints expose the same manual-confirmation flow used by the Dashboard a
 - If your external program manages multiple review flows at once, pass an explicit `session_key`.
 - `GET /state` accepts `session_key` as a query param. The other endpoints accept it in the JSON body.
 
+### Response envelope
+
+All WeCom semi-auto endpoints now use the same application-level envelope:
+
+- Success payloads return `status="ok"` and always include `data.action` + `data.state`.
+- Error payloads return `status="error"`, keep the human-readable `message`, and also include `data.action`, `data.state`, and `data.error`.
+- `data.error.code` is stable for client-side branching. `data.error.details` carries per-error fields such as `field`, `provider_id`, `status_code`, `reason`, and `request_id`.
+
+Example success payload:
+
+```json
+{
+  "status": "ok",
+  "message": null,
+  "data": {
+    "action": "pickup",
+    "state": {
+      "session_key": "demo-001",
+      "inbox": [],
+      "capture": {
+        "conversationId": "conv-002",
+        "contextToken": "ctx-123",
+        "capturedAt": "2026-03-23T00:00:00.000Z"
+      },
+      "capture_payload": {
+        "requestId": "req-capture"
+      },
+      "pending_draft": {
+        "conversation_id": "conv-002",
+        "context_token": "ctx-123",
+        "reply_text": "Hi, let me confirm the budget and timing first."
+      }
+    },
+    "pending_draft": {
+      "conversation_id": "conv-002",
+      "context_token": "ctx-123",
+      "reply_text": "Hi, let me confirm the budget and timing first."
+    }
+  }
+}
+```
+
+Example error payload:
+
+```json
+{
+  "status": "error",
+  "message": "Missing key: target",
+  "data": {
+    "action": "peek",
+    "state": {
+      "session_key": "demo-001",
+      "inbox": [],
+      "capture": null,
+      "capture_payload": null,
+      "pending_draft": null
+    },
+    "error": {
+      "code": "missing_key",
+      "details": {
+        "field": "target"
+      }
+    }
+  }
+}
+```
+
 ### Typical sequence
 
 1. `POST /inbox` to refresh unread conversations

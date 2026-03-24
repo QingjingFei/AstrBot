@@ -49,6 +49,1804 @@
         }
       }
     },
+    "/api/v1/im/wecom/local-worker/semi-auto/state": {
+      "get": {
+        "tags": [
+          "Open API"
+        ],
+        "summary": "Read WeCom semi-auto session state",
+        "description": "Returns the cached inbox/capture/draft state for one semi-auto review session. Requires the im scope.",
+        "security": [
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "demo-001"
+            },
+            "description": "Optional semi-auto session cache key. Defaults to openapi:wecom-local-worker:api_key:<key_id> when omitted."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemiAutoSuccessResponse"
+                },
+                "examples": {
+                  "default": {
+                    "value": {
+                      "status": "ok",
+                      "message": null,
+                      "data": {
+                        "action": "state",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": {
+                            "conversation_id": "conv-002",
+                            "context_token": "ctx-123",
+                            "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/im/wecom/local-worker/semi-auto/health": {
+      "post": {
+        "tags": [
+          "Open API"
+        ],
+        "summary": "Check local worker health",
+        "description": "Probes the configured WeCom desktop worker without mutating cached semi-auto state. Requires the im scope.",
+        "security": [
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemiAutoSessionRequest"
+              },
+              "examples": {
+                "default": {
+                  "value": {
+                    "session_key": "demo-001"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Application-level success or structured error payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SemiAutoSuccessResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SemiAutoErrorResponse"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "status": "ok",
+                      "message": null,
+                      "data": {
+                        "action": "health",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [],
+                          "capture": null,
+                          "capture_payload": null,
+                          "pending_draft": null
+                        },
+                        "worker": {
+                          "requestId": "req-health",
+                          "status": "ok"
+                        }
+                      }
+                    }
+                  },
+                  "workerError": {
+                    "value": {
+                      "status": "error",
+                      "message": "Local worker request failed: context-token-mismatch",
+                      "data": {
+                        "action": "send",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": {
+                            "conversation_id": "conv-002",
+                            "context_token": "ctx-123",
+                            "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          }
+                        },
+                        "error": {
+                          "code": "local_worker_request_failed",
+                          "details": {
+                            "status_code": 409,
+                            "reason": "context-token-mismatch",
+                            "request_id": "req-stale",
+                            "payload": {
+                              "requestId": "req-stale",
+                              "reason": "context-token-mismatch"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/im/wecom/local-worker/semi-auto/inbox": {
+      "post": {
+        "tags": [
+          "Open API"
+        ],
+        "summary": "Scan unread conversations into the session inbox",
+        "description": "Refreshes unread conversations and stores them under the semi-auto session key. Requires the im scope.",
+        "security": [
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemiAutoInboxRequest"
+              },
+              "examples": {
+                "default": {
+                  "value": {
+                    "session_key": "demo-001",
+                    "limit": 5
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Application-level success or structured error payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SemiAutoSuccessResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SemiAutoErrorResponse"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "status": "ok",
+                      "message": null,
+                      "data": {
+                        "action": "inbox",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": null,
+                          "capture_payload": null,
+                          "pending_draft": null
+                        },
+                        "worker": {
+                          "requestId": "req-inbox",
+                          "status": "ok",
+                          "unreadConversations": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "workerError": {
+                    "value": {
+                      "status": "error",
+                      "message": "Local worker request failed: context-token-mismatch",
+                      "data": {
+                        "action": "send",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": {
+                            "conversation_id": "conv-002",
+                            "context_token": "ctx-123",
+                            "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          }
+                        },
+                        "error": {
+                          "code": "local_worker_request_failed",
+                          "details": {
+                            "status_code": 409,
+                            "reason": "context-token-mismatch",
+                            "request_id": "req-stale",
+                            "payload": {
+                              "requestId": "req-stale",
+                              "reason": "context-token-mismatch"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/im/wecom/local-worker/semi-auto/peek": {
+      "post": {
+        "tags": [
+          "Open API"
+        ],
+        "summary": "Preview one conversation without mutating capture cache",
+        "description": "Captures a conversation preview and returns a lightweight summary, but does not cache capture/pending draft state. Requires the im scope.",
+        "security": [
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemiAutoTargetRequest"
+              },
+              "examples": {
+                "withTarget": {
+                  "value": {
+                    "session_key": "demo-001",
+                    "target": "2"
+                  }
+                },
+                "withConversationId": {
+                  "value": {
+                    "session_key": "demo-001",
+                    "conversation_id": "conv-002"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Application-level success or structured error payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SemiAutoSuccessResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SemiAutoErrorResponse"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "status": "ok",
+                      "message": null,
+                      "data": {
+                        "action": "peek",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": null,
+                          "capture_payload": null,
+                          "pending_draft": null
+                        },
+                        "worker": {
+                          "requestId": "req-capture",
+                          "status": "ok",
+                          "conversationId": "conv-002",
+                          "capturedAt": "2026-03-23T00:00:00.000Z",
+                          "contextToken": "ctx-123",
+                          "context": {
+                            "messages": [
+                              {
+                                "role": "customer",
+                                "text": "想了解一下价格"
+                              },
+                              {
+                                "role": "agent",
+                                "text": "好的，我先帮您确认"
+                              },
+                              {
+                                "role": "customer",
+                                "text": "也想知道交付周期"
+                              }
+                            ]
+                          }
+                        },
+                        "preview": {
+                          "conversation_id": "conv-002",
+                          "context_token": "ctx-123",
+                          "message_count": 3,
+                          "recent_messages": [
+                            {
+                              "role": "customer",
+                              "text": "想了解一下价格"
+                            },
+                            {
+                              "role": "agent",
+                              "text": "好的，我先帮您确认"
+                            },
+                            {
+                              "role": "customer",
+                              "text": "也想知道交付周期"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "missingTarget": {
+                    "value": {
+                      "status": "error",
+                      "message": "Missing key: target",
+                      "data": {
+                        "action": "peek",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [],
+                          "capture": null,
+                          "capture_payload": null,
+                          "pending_draft": null
+                        },
+                        "error": {
+                          "code": "missing_key",
+                          "details": {
+                            "field": "target"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "workerError": {
+                    "value": {
+                      "status": "error",
+                      "message": "Local worker request failed: context-token-mismatch",
+                      "data": {
+                        "action": "send",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": {
+                            "conversation_id": "conv-002",
+                            "context_token": "ctx-123",
+                            "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          }
+                        },
+                        "error": {
+                          "code": "local_worker_request_failed",
+                          "details": {
+                            "status_code": 409,
+                            "reason": "context-token-mismatch",
+                            "request_id": "req-stale",
+                            "payload": {
+                              "requestId": "req-stale",
+                              "reason": "context-token-mismatch"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/im/wecom/local-worker/semi-auto/capture": {
+      "post": {
+        "tags": [
+          "Open API"
+        ],
+        "summary": "Capture one conversation into the session cache",
+        "description": "Caches capture context and clears any pending draft for the session. Requires the im scope.",
+        "security": [
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemiAutoCaptureRequest"
+              },
+              "examples": {
+                "default": {
+                  "value": {
+                    "session_key": "demo-001",
+                    "conversation_id": "conv-002"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Application-level success or structured error payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SemiAutoSuccessResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SemiAutoErrorResponse"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "status": "ok",
+                      "message": null,
+                      "data": {
+                        "action": "capture",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": null
+                        },
+                        "worker": {
+                          "requestId": "req-capture",
+                          "status": "ok",
+                          "conversationId": "conv-002",
+                          "capturedAt": "2026-03-23T00:00:00.000Z",
+                          "contextToken": "ctx-123",
+                          "context": {
+                            "messages": [
+                              {
+                                "role": "customer",
+                                "text": "想了解一下价格"
+                              },
+                              {
+                                "role": "agent",
+                                "text": "好的，我先帮您确认"
+                              },
+                              {
+                                "role": "customer",
+                                "text": "也想知道交付周期"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "workerError": {
+                    "value": {
+                      "status": "error",
+                      "message": "Local worker request failed: context-token-mismatch",
+                      "data": {
+                        "action": "send",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": {
+                            "conversation_id": "conv-002",
+                            "context_token": "ctx-123",
+                            "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          }
+                        },
+                        "error": {
+                          "code": "local_worker_request_failed",
+                          "details": {
+                            "status_code": 409,
+                            "reason": "context-token-mismatch",
+                            "request_id": "req-stale",
+                            "payload": {
+                              "requestId": "req-stale",
+                              "reason": "context-token-mismatch"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/im/wecom/local-worker/semi-auto/pickup": {
+      "post": {
+        "tags": [
+          "Open API"
+        ],
+        "summary": "Run capture + draft in one step",
+        "description": "Captures a target conversation, generates a draft, and returns the updated session state. Requires the im scope.",
+        "security": [
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemiAutoPickupRequest"
+              },
+              "examples": {
+                "withTarget": {
+                  "value": {
+                    "session_key": "demo-001",
+                    "target": "2",
+                    "operator_instruction": "keep it short"
+                  }
+                },
+                "withProvider": {
+                  "value": {
+                    "session_key": "demo-001",
+                    "target": "conv-002",
+                    "provider_id": "openai_chat_completion",
+                    "operator_instruction": "keep it short"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Application-level success or structured error payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SemiAutoSuccessResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SemiAutoErrorResponse"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "status": "ok",
+                      "message": null,
+                      "data": {
+                        "action": "pickup",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": {
+                            "conversation_id": "conv-002",
+                            "context_token": "ctx-123",
+                            "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          }
+                        },
+                        "pending_draft": {
+                          "conversation_id": "conv-002",
+                          "context_token": "ctx-123",
+                          "reply_text": "您好，我先帮您确认预算和时间安排。"
+                        }
+                      }
+                    }
+                  },
+                  "missingTarget": {
+                    "value": {
+                      "status": "error",
+                      "message": "Missing key: target",
+                      "data": {
+                        "action": "peek",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [],
+                          "capture": null,
+                          "capture_payload": null,
+                          "pending_draft": null
+                        },
+                        "error": {
+                          "code": "missing_key",
+                          "details": {
+                            "field": "target"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "providerError": {
+                    "value": {
+                      "status": "error",
+                      "message": "当前会话没有可用的对话模型 provider，请先在 AstrBot 中配置 Chat Completion provider。",
+                      "data": {
+                        "action": "draft",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": null
+                        },
+                        "error": {
+                          "code": "provider_unavailable",
+                          "details": {
+                            "provider_type": "chat_completion"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "workerError": {
+                    "value": {
+                      "status": "error",
+                      "message": "Local worker request failed: context-token-mismatch",
+                      "data": {
+                        "action": "send",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": {
+                            "conversation_id": "conv-002",
+                            "context_token": "ctx-123",
+                            "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          }
+                        },
+                        "error": {
+                          "code": "local_worker_request_failed",
+                          "details": {
+                            "status_code": 409,
+                            "reason": "context-token-mismatch",
+                            "request_id": "req-stale",
+                            "payload": {
+                              "requestId": "req-stale",
+                              "reason": "context-token-mismatch"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/im/wecom/local-worker/semi-auto/draft": {
+      "post": {
+        "tags": [
+          "Open API"
+        ],
+        "summary": "Generate a draft from cached capture context",
+        "description": "Uses the cached capture payload for the session to generate a new draft. Requires the im scope.",
+        "security": [
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemiAutoDraftRequest"
+              },
+              "examples": {
+                "default": {
+                  "value": {
+                    "session_key": "demo-001",
+                    "operator_instruction": "keep it short"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Application-level success or structured error payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SemiAutoSuccessResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SemiAutoErrorResponse"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "status": "ok",
+                      "message": null,
+                      "data": {
+                        "action": "draft",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": {
+                            "conversation_id": "conv-002",
+                            "context_token": "ctx-123",
+                            "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          }
+                        },
+                        "pending_draft": {
+                          "conversation_id": "conv-002",
+                          "context_token": "ctx-123",
+                          "reply_text": "您好，我先帮您确认预算和时间安排。"
+                        }
+                      }
+                    }
+                  },
+                  "providerError": {
+                    "value": {
+                      "status": "error",
+                      "message": "当前会话没有可用的对话模型 provider，请先在 AstrBot 中配置 Chat Completion provider。",
+                      "data": {
+                        "action": "draft",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": null
+                        },
+                        "error": {
+                          "code": "provider_unavailable",
+                          "details": {
+                            "provider_type": "chat_completion"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "workerError": {
+                    "value": {
+                      "status": "error",
+                      "message": "Local worker request failed: context-token-mismatch",
+                      "data": {
+                        "action": "send",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": {
+                            "conversation_id": "conv-002",
+                            "context_token": "ctx-123",
+                            "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          }
+                        },
+                        "error": {
+                          "code": "local_worker_request_failed",
+                          "details": {
+                            "status_code": 409,
+                            "reason": "context-token-mismatch",
+                            "request_id": "req-stale",
+                            "payload": {
+                              "requestId": "req-stale",
+                              "reason": "context-token-mismatch"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/im/wecom/local-worker/semi-auto/edit": {
+      "post": {
+        "tags": [
+          "Open API"
+        ],
+        "summary": "Edit the cached pending draft",
+        "description": "Replaces the pending draft text for the session while keeping the same conversation and context token. Requires the im scope.",
+        "security": [
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemiAutoEditRequest"
+              },
+              "examples": {
+                "default": {
+                  "value": {
+                    "session_key": "demo-001",
+                    "reply_text": "您好，我先帮您确认预算和时间安排。"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Application-level success or structured error payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SemiAutoSuccessResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SemiAutoErrorResponse"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "status": "ok",
+                      "message": null,
+                      "data": {
+                        "action": "edit",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": {
+                            "conversation_id": "conv-002",
+                            "context_token": "ctx-123",
+                            "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          }
+                        },
+                        "pending_draft": {
+                          "conversation_id": "conv-002",
+                          "context_token": "ctx-123",
+                          "reply_text": "您好，我先帮您确认预算和时间安排。"
+                        }
+                      }
+                    }
+                  },
+                  "missingReplyText": {
+                    "value": {
+                      "status": "error",
+                      "message": "Missing key: reply_text",
+                      "data": {
+                        "action": "edit",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": {
+                            "conversation_id": "conv-002",
+                            "context_token": "ctx-123",
+                            "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          }
+                        },
+                        "error": {
+                          "code": "missing_key",
+                          "details": {
+                            "field": "reply_text"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/im/wecom/local-worker/semi-auto/send": {
+      "post": {
+        "tags": [
+          "Open API"
+        ],
+        "summary": "Send the cached pending draft",
+        "description": "Sends the pending draft via the local worker and clears capture/draft cache on success. Requires the im scope.",
+        "security": [
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemiAutoSessionRequest"
+              },
+              "examples": {
+                "default": {
+                  "value": {
+                    "session_key": "demo-001"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Application-level success or structured error payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SemiAutoSuccessResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SemiAutoErrorResponse"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "status": "ok",
+                      "message": null,
+                      "data": {
+                        "action": "send",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": null,
+                          "capture_payload": null,
+                          "pending_draft": null
+                        },
+                        "worker": {
+                          "requestId": "req-reply",
+                          "status": "sent",
+                          "conversationId": "conv-002"
+                        }
+                      }
+                    }
+                  },
+                  "workerError": {
+                    "value": {
+                      "status": "error",
+                      "message": "Local worker request failed: context-token-mismatch",
+                      "data": {
+                        "action": "send",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": {
+                            "conversation_id": "conv-002",
+                            "context_token": "ctx-123",
+                            "reply_text": "您好，我先帮您确认预算和时间安排。"
+                          }
+                        },
+                        "error": {
+                          "code": "local_worker_request_failed",
+                          "details": {
+                            "status_code": 409,
+                            "reason": "context-token-mismatch",
+                            "request_id": "req-stale",
+                            "payload": {
+                              "requestId": "req-stale",
+                              "reason": "context-token-mismatch"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/im/wecom/local-worker/semi-auto/discard": {
+      "post": {
+        "tags": [
+          "Open API"
+        ],
+        "summary": "Discard the cached pending draft",
+        "description": "Drops the pending draft while keeping the cached capture context in place. Requires the im scope.",
+        "security": [
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemiAutoSessionRequest"
+              },
+              "examples": {
+                "default": {
+                  "value": {
+                    "session_key": "demo-001"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Application-level success or structured error payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SemiAutoSuccessResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SemiAutoErrorResponse"
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "status": "ok",
+                      "message": null,
+                      "data": {
+                        "action": "discard",
+                        "state": {
+                          "session_key": "demo-001",
+                          "inbox": [
+                            {
+                              "conversationId": "conv-001",
+                              "name": "客户A"
+                            },
+                            {
+                              "conversationId": "conv-002",
+                              "name": "客户B"
+                            }
+                          ],
+                          "capture": {
+                            "conversationId": "conv-002",
+                            "contextToken": "ctx-123",
+                            "capturedAt": "2026-03-23T00:00:00.000Z"
+                          },
+                          "capture_payload": {
+                            "requestId": "req-capture",
+                            "status": "ok",
+                            "conversationId": "conv-002",
+                            "capturedAt": "2026-03-23T00:00:00.000Z",
+                            "contextToken": "ctx-123",
+                            "context": {
+                              "messages": [
+                                {
+                                  "role": "customer",
+                                  "text": "想了解一下价格"
+                                },
+                                {
+                                  "role": "agent",
+                                  "text": "好的，我先帮您确认"
+                                },
+                                {
+                                  "role": "customer",
+                                  "text": "也想知道交付周期"
+                                }
+                              ]
+                            }
+                          },
+                          "pending_draft": null
+                        },
+                        "discarded_draft": {
+                          "conversation_id": "conv-002",
+                          "context_token": "ctx-123",
+                          "reply_text": "您好，我先帮您确认预算和时间安排。"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/api/v1/file": {
       "post": {
         "tags": [
@@ -679,6 +2477,387 @@
             }
           }
         }
+      },
+      "SemiAutoPayloadObject": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "SemiAutoPendingDraft": {
+        "type": "object",
+        "required": [
+          "conversation_id",
+          "context_token",
+          "reply_text"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string"
+          },
+          "context_token": {
+            "type": "string"
+          },
+          "reply_text": {
+            "type": "string"
+          }
+        }
+      },
+      "SemiAutoCaptureSession": {
+        "type": "object",
+        "required": [
+          "conversationId",
+          "contextToken",
+          "capturedAt"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string"
+          },
+          "contextToken": {
+            "type": "string"
+          },
+          "capturedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "SemiAutoPeekPreview": {
+        "type": "object",
+        "required": [
+          "conversation_id",
+          "context_token",
+          "message_count",
+          "recent_messages"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string"
+          },
+          "context_token": {
+            "type": "string"
+          },
+          "message_count": {
+            "type": "integer"
+          },
+          "recent_messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SemiAutoPayloadObject"
+            }
+          }
+        }
+      },
+      "SemiAutoState": {
+        "type": "object",
+        "required": [
+          "session_key",
+          "inbox",
+          "capture",
+          "capture_payload",
+          "pending_draft"
+        ],
+        "properties": {
+          "session_key": {
+            "type": "string"
+          },
+          "inbox": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SemiAutoPayloadObject"
+            }
+          },
+          "capture": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemiAutoCaptureSession"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capture_payload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemiAutoPayloadObject"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending_draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemiAutoPendingDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SemiAutoSuccessData": {
+        "type": "object",
+        "required": [
+          "action",
+          "state"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "state",
+              "health",
+              "inbox",
+              "peek",
+              "capture",
+              "pickup",
+              "draft",
+              "edit",
+              "send",
+              "discard"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/SemiAutoState"
+          },
+          "worker": {
+            "$ref": "#/components/schemas/SemiAutoPayloadObject"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/SemiAutoPeekPreview"
+          },
+          "pending_draft": {
+            "$ref": "#/components/schemas/SemiAutoPendingDraft"
+          },
+          "discarded_draft": {
+            "$ref": "#/components/schemas/SemiAutoPendingDraft"
+          }
+        }
+      },
+      "SemiAutoError": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "missing_key",
+              "invalid_request",
+              "provider_unavailable",
+              "provider_not_found",
+              "session_error",
+              "draft_generation_failed",
+              "local_worker_request_failed"
+            ]
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "SemiAutoErrorData": {
+        "type": "object",
+        "required": [
+          "action",
+          "error"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "state",
+              "health",
+              "inbox",
+              "peek",
+              "capture",
+              "pickup",
+              "draft",
+              "edit",
+              "send",
+              "discard"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/SemiAutoState"
+          },
+          "error": {
+            "$ref": "#/components/schemas/SemiAutoError"
+          }
+        }
+      },
+      "SemiAutoSuccessResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "data"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "data": {
+            "$ref": "#/components/schemas/SemiAutoSuccessData"
+          }
+        }
+      },
+      "SemiAutoErrorResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SemiAutoErrorData"
+          }
+        }
+      },
+      "SemiAutoSessionRequest": {
+        "type": "object",
+        "properties": {
+          "session_key": {
+            "type": "string",
+            "description": "Optional cache key. Defaults to openapi:wecom-local-worker:api_key:<key_id> when omitted."
+          }
+        }
+      },
+      "SemiAutoInboxRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SemiAutoSessionRequest"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "default": 10,
+                "minimum": 1,
+                "description": "Unread conversation scan limit."
+              }
+            }
+          }
+        ]
+      },
+      "SemiAutoTargetRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SemiAutoSessionRequest"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "description": "Unread list index, conversation ID, or conversation title."
+              },
+              "conversation_id": {
+                "type": "string",
+                "description": "Alias of target for compatibility with explicit capture IDs."
+              }
+            }
+          }
+        ]
+      },
+      "SemiAutoCaptureRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SemiAutoSessionRequest"
+          },
+          {
+            "type": "object",
+            "required": [
+              "conversation_id"
+            ],
+            "properties": {
+              "conversation_id": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "SemiAutoPickupRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SemiAutoTargetRequest"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "provider_id": {
+                "type": "string"
+              },
+              "operator_instruction": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "SemiAutoDraftRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SemiAutoSessionRequest"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "provider_id": {
+                "type": "string"
+              },
+              "operator_instruction": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "SemiAutoEditRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SemiAutoSessionRequest"
+          },
+          {
+            "type": "object",
+            "required": [
+              "reply_text"
+            ],
+            "properties": {
+              "reply_text": {
+                "type": "string"
+              }
+            }
+          }
+        ]
       }
     }
   }

@@ -132,6 +132,7 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         state_res = await test_client.get("/api/wecom/local-worker/semi-auto/state")
         state_data = await state_res.get_json()
         self.assertEqual(state_data["status"], "ok")
+        self.assertEqual(state_data["data"]["action"], "state")
         self.assertEqual(
             state_data["data"]["state"]["session_key"],
             "dashboard:wecom-local-worker:dashboard-admin",
@@ -248,3 +249,45 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         draft_data = await draft_res.get_json()
         self.assertEqual(draft_data["status"], "error")
         self.assertIn("provider", draft_data["message"])
+        self.assertEqual(draft_data["data"]["action"], "draft")
+        self.assertEqual(
+            draft_data["data"]["state"]["session_key"],
+            "dashboard:wecom-local-worker:dashboard-admin",
+        )
+        self.assertEqual(
+            draft_data["data"]["error"]["code"],
+            "provider_unavailable",
+        )
+
+    async def test_validation_errors_include_structured_error_payload(self) -> None:
+        module = load_route_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        service = LocalWorkerSemiAutoSessionService(
+            client=FakeClient(),
+            draft_generator=fake_draft_generator,
+        )
+        app = build_test_app(
+            route_cls=module.WecomLocalWorkerSemiAutoRoute,
+            service=service,
+            provider_manager=FakeProviderManager(provider=object()),
+        )
+        test_client = app.test_client()
+
+        peek_res = await test_client.post(
+            "/api/wecom/local-worker/semi-auto/peek",
+            json={},
+        )
+        peek_data = await peek_res.get_json()
+        self.assertEqual(peek_data["status"], "error")
+        self.assertEqual(peek_data["data"]["action"], "peek")
+        self.assertEqual(peek_data["data"]["error"]["code"], "missing_key")
+        self.assertEqual(
+            peek_data["data"]["error"]["details"]["field"],
+            "target",
+        )
+        self.assertEqual(
+            peek_data["data"]["state"]["session_key"],
+            "dashboard:wecom-local-worker:dashboard-admin",
+        )

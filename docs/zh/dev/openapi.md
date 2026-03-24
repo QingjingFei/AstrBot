@@ -168,6 +168,73 @@ curl -N 'http://localhost:6185/api/v1/chat' \
 - 如果外部程序要同时管理多条半自动会话，建议显式传 `session_key`。
 - `GET /state` 支持把 `session_key` 放在 query 参数里，其余接口放在 JSON body 里。
 
+### 返回包裹结构
+
+现在所有企微 semi-auto 接口都使用同一套应用层返回包裹：
+
+- 成功时返回 `status="ok"`，并且始终带上 `data.action` 和 `data.state`。
+- 失败时返回 `status="error"`，保留可读的 `message`，同时带上 `data.action`、`data.state`、`data.error`。
+- `data.error.code` 用于稳定分支判断；`data.error.details` 会补充 `field`、`provider_id`、`status_code`、`reason`、`request_id` 等细节。
+
+成功返回示例：
+
+```json
+{
+  "status": "ok",
+  "message": null,
+  "data": {
+    "action": "pickup",
+    "state": {
+      "session_key": "demo-001",
+      "inbox": [],
+      "capture": {
+        "conversationId": "conv-002",
+        "contextToken": "ctx-123",
+        "capturedAt": "2026-03-23T00:00:00.000Z"
+      },
+      "capture_payload": {
+        "requestId": "req-capture"
+      },
+      "pending_draft": {
+        "conversation_id": "conv-002",
+        "context_token": "ctx-123",
+        "reply_text": "您好，我先帮您确认预算和时间安排。"
+      }
+    },
+    "pending_draft": {
+      "conversation_id": "conv-002",
+      "context_token": "ctx-123",
+      "reply_text": "您好，我先帮您确认预算和时间安排。"
+    }
+  }
+}
+```
+
+错误返回示例：
+
+```json
+{
+  "status": "error",
+  "message": "Missing key: target",
+  "data": {
+    "action": "peek",
+    "state": {
+      "session_key": "demo-001",
+      "inbox": [],
+      "capture": null,
+      "capture_payload": null,
+      "pending_draft": null
+    },
+    "error": {
+      "code": "missing_key",
+      "details": {
+        "field": "target"
+      }
+    }
+  }
+}
+```
+
 ### 常见调用顺序
 
 1. `POST /inbox` 刷新 unread 列表
