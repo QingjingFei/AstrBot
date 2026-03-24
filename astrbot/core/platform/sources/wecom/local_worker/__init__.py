@@ -13,6 +13,7 @@ from .semi_auto_service import (
     LocalWorkerSemiAutoSessionService,
     PendingDraft,
     SemiAutoSessionError,
+    get_default_semi_auto_persistence_path,
 )
 from .session_cache import CaptureSession, CaptureSessionCache, build_capture_session
 from .text_formatter import (
@@ -41,5 +42,6 @@ __all__ = [
     "format_reply_result",
     "format_scan_result",
     "generate_reply_draft",
+    "get_default_semi_auto_persistence_path",
     "normalize_draft_text",
 ]

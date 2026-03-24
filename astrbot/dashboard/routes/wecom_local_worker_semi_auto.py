@@ -11,6 +11,7 @@ from astrbot.core.platform.sources.wecom.local_worker import (
     PendingDraft,
     SemiAutoSessionError,
     generate_reply_draft,
+    get_default_semi_auto_persistence_path,
 )
 from astrbot.core.provider.entities import ProviderType
 
@@ -28,7 +29,8 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         super().__init__(context)
         self.core_lifecycle = core_lifecycle
         self.service = service or LocalWorkerSemiAutoSessionService(
-            draft_generator=generate_reply_draft
+            draft_generator=generate_reply_draft,
+            persistence_path=get_default_semi_auto_persistence_path(),
         )
         self.routes = {
             "/wecom/local-worker/semi-auto/state": ("GET", self.get_state),

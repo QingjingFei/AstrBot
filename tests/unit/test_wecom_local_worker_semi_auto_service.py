@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import tempfile
 import unittest
 
 
@@ -355,3 +356,150 @@ class LocalWorkerSemiAutoSessionServiceTests(unittest.IsolatedAsyncioTestCase):
             ["pickup", "edit", "send"],
         )
         self.assertIsNone(service.ownership_cache.get("session-1"))
+
+    async def test_reinitialization_restores_persisted_session_state(self) -> None:
+        module = load_service_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        class FakeClient:
+            async def scan_unread_conversations(self, limit=None):
+                del limit
+                return {
+                    "requestId": "req-inbox",
+                    "status": "ok",
+                    "unreadConversations": [
+                        {"conversationId": "conv-001", "name": "客户A"},
+                    ],
+                }
+
+            async def capture_conversation(self, conversation_id):
+                return {
+                    "requestId": "req-capture",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-123",
+                    "context": {"messages": [{"role": "customer", "text": "你好"}]},
+                }
+
+        async def fake_draft_generator(payload, *, provider, operator_instruction=""):
+            del payload, provider, operator_instruction
+            return "您好，我们稍后把价格方案发给您。"
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            persistence_path = f"{temp_dir}/semi-auto-state.json"
+            service = module.LocalWorkerSemiAutoSessionService(
+                client=FakeClient(),
+                draft_generator=fake_draft_generator,
+                persistence_path=persistence_path,
+            )
+
+            await service.load_inbox("session-1", limit=1)
+            await service.pickup(
+                "session-1",
+                "客户A",
+                provider=object(),
+                operator_id="alice",
+            )
+            await service.edit(
+                "session-1",
+                "您好，这是人工修改后的版本。",
+                operator_id="alice",
+            )
+
+            reloaded_service = module.LocalWorkerSemiAutoSessionService(
+                client=FakeClient(),
+                draft_generator=fake_draft_generator,
+                persistence_path=persistence_path,
+            )
+
+            self.assertEqual(reloaded_service.inbox_cache.get("session-1"), None)
+            self.assertEqual(
+                reloaded_service.capture_cache["session-1"].conversation_id,
+                "客户A",
+            )
+            self.assertEqual(
+                reloaded_service.capture_payload_cache["session-1"]["contextToken"],
+                "ctx-123",
+            )
+            self.assertEqual(
+                reloaded_service.pending_draft_cache["session-1"].reply_text,
+                "您好，这是人工修改后的版本。",
+            )
+            self.assertEqual(
+                reloaded_service.ownership_cache["session-1"].operator_id,
+                "alice",
+            )
+            self.assertEqual(
+                [entry.action for entry in reloaded_service.audit_trail_cache["session-1"]],
+                ["pickup", "edit"],
+            )
+
+    async def test_duplicate_send_guard_survives_service_restart(self) -> None:
+        module = load_service_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        class FakeClient:
+            async def capture_conversation(self, conversation_id):
+                return {
+                    "requestId": "req-capture",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-123",
+                    "context": {"messages": [{"role": "customer", "text": "你好"}]},
+                }
+
+            async def reply_in_conversation(
+                self,
+                *,
+                conversation_id,
+                reply_text,
+                expected_context_token,
+            ):
+                del conversation_id, reply_text, expected_context_token
+                return {
+                    "requestId": "req-reply",
+                    "status": "sent",
+                    "conversationId": "客户A",
+                }
+
+        async def fake_draft_generator(payload, *, provider, operator_instruction=""):
+            del payload, provider, operator_instruction
+            return "您好，我们稍后把价格方案发给您。"
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            persistence_path = f"{temp_dir}/semi-auto-state.json"
+            service = module.LocalWorkerSemiAutoSessionService(
+                client=FakeClient(),
+                draft_generator=fake_draft_generator,
+                persistence_path=persistence_path,
+            )
+
+            await service.pickup(
+                "session-1",
+                "客户A",
+                provider=object(),
+                operator_id="alice",
+            )
+            await service.send("session-1", operator_id="alice")
+
+            reloaded_service = module.LocalWorkerSemiAutoSessionService(
+                client=FakeClient(),
+                draft_generator=fake_draft_generator,
+                persistence_path=persistence_path,
+            )
+
+            with self.assertRaises(module.SemiAutoSessionError) as ctx:
+                await reloaded_service.send("session-1", operator_id="alice")
+
+            self.assertEqual(ctx.exception.code, "duplicate_send_blocked")
+            self.assertNotIn("session-1", reloaded_service.capture_cache)
+            self.assertNotIn("session-1", reloaded_service.pending_draft_cache)
+            self.assertIsNone(reloaded_service.ownership_cache.get("session-1"))
+            self.assertEqual(
+                [entry.action for entry in reloaded_service.audit_trail_cache["session-1"]],
+                ["pickup", "send"],
+            )

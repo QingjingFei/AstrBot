@@ -8,6 +8,7 @@ from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.platform.sources.wecom.local_worker import (
     LocalWorkerSemiAutoSessionService,
     generate_reply_draft,
+    get_default_semi_auto_persistence_path,
 )
 
 from .route import Route, RouteContext
@@ -25,7 +26,8 @@ class OpenApiWecomLocalWorkerSemiAutoRoute(WecomLocalWorkerSemiAutoRoute):
         Route.__init__(self, context)
         self.core_lifecycle = core_lifecycle
         self.service = service or LocalWorkerSemiAutoSessionService(
-            draft_generator=generate_reply_draft
+            draft_generator=generate_reply_draft,
+            persistence_path=get_default_semi_auto_persistence_path(),
         )
         self.routes = {
             "/v1/im/wecom/local-worker/semi-auto/state": ("GET", self.get_state),

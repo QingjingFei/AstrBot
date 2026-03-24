@@ -62,3 +62,6 @@ class CaptureSessionCache:
 
     def __getitem__(self, session_key: str) -> CaptureSession:
         return self._entries[session_key]
+
+    def keys(self):
+        return self._entries.keys()

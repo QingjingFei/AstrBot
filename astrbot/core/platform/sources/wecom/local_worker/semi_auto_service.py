@@ -1,19 +1,32 @@
 from __future__ import annotations
 
+import json
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from astrbot.core.provider.provider import Provider
+from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.session_lock import session_lock_manager
 
 from .client import LocalWorkerClient
-from .session_cache import CaptureSessionCache, build_capture_session
+from .session_cache import CaptureSession, CaptureSessionCache, build_capture_session
 
 DraftGenerator = Callable[..., Awaitable[str]]
 _SESSION_LOCK_PREFIX = "wecom-local-worker-semi-auto"
 _MAX_AUDIT_TRAIL_ENTRIES = 20
+_STATE_FILE_NAME = "semi_auto_sessions.json"
+
+
+def get_default_semi_auto_persistence_path() -> str:
+    return os.path.join(
+        get_astrbot_temp_path(),
+        "wecom_local_worker",
+        _STATE_FILE_NAME,
+    )
 
 
 def _utc_now_iso() -> str:
@@ -25,6 +38,21 @@ class PendingDraft:
     conversation_id: str
     context_token: str
     reply_text: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "conversation_id": self.conversation_id,
+            "context_token": self.context_token,
+            "reply_text": self.reply_text,
+        }
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> PendingDraft:
+        return cls(
+            conversation_id=str(payload.get("conversation_id") or ""),
+            context_token=str(payload.get("context_token") or ""),
+            reply_text=str(payload.get("reply_text") or ""),
+        )
 
 
 @dataclass(slots=True)
@@ -41,6 +69,15 @@ class SessionOwnership:
             "last_action": self.last_action,
             "last_action_at": self.last_action_at,
         }
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> SessionOwnership:
+        return cls(
+            operator_id=str(payload.get("operator_id") or ""),
+            acquired_at=str(payload.get("acquired_at") or ""),
+            last_action=str(payload.get("last_action") or ""),
+            last_action_at=str(payload.get("last_action_at") or ""),
+        )
 
 
 @dataclass(slots=True)
@@ -61,6 +98,29 @@ class SessionAuditEntry:
             "request_id": self.request_id,
             "status": self.status,
         }
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> SessionAuditEntry:
+        return cls(
+            action=str(payload.get("action") or ""),
+            operator_id=str(payload.get("operator_id") or ""),
+            at=str(payload.get("at") or ""),
+            conversation_id=(
+                str(payload.get("conversation_id"))
+                if payload.get("conversation_id") is not None
+                else None
+            ),
+            request_id=(
+                str(payload.get("request_id"))
+                if payload.get("request_id") is not None
+                else None
+            ),
+            status=(
+                str(payload.get("status"))
+                if payload.get("status") is not None
+                else None
+            ),
+        )
 
 
 class SemiAutoSessionError(Exception):
@@ -83,16 +143,19 @@ class LocalWorkerSemiAutoSessionService:
         client=None,
         client_factory=None,
         draft_generator: DraftGenerator,
+        persistence_path: str | None = None,
     ) -> None:
         self._client = client
         self._client_factory = client_factory or LocalWorkerClient
         self._draft_generator = draft_generator
+        self._persistence_path = persistence_path
         self.capture_cache = CaptureSessionCache()
         self.inbox_cache: dict[str, list[dict[str, Any]]] = {}
         self.capture_payload_cache: dict[str, dict[str, Any]] = {}
         self.pending_draft_cache: dict[str, PendingDraft] = {}
         self.ownership_cache: dict[str, SessionOwnership] = {}
         self.audit_trail_cache: dict[str, list[SessionAuditEntry]] = {}
+        self._load_persisted_state()
 
     def _get_client(self):
         if self._client is None:
@@ -117,6 +180,120 @@ class LocalWorkerSemiAutoSessionService:
         return str(
             conversation.get("conversationId") or conversation.get("name") or target
         )
+
+    def _load_persisted_state(self) -> None:
+        if not self._persistence_path:
+            return
+
+        persistence_file = Path(self._persistence_path)
+        if not persistence_file.exists():
+            return
+
+        try:
+            payload = json.loads(persistence_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+
+        sessions = payload.get("sessions")
+        if not isinstance(sessions, dict):
+            return
+
+        for session_key, session_payload in sessions.items():
+            if not isinstance(session_key, str) or not isinstance(session_payload, dict):
+                continue
+
+            capture_payload = session_payload.get("capture")
+            if isinstance(capture_payload, dict):
+                self.capture_cache.store(
+                    session_key,
+                    CaptureSession.from_payload(capture_payload),
+                )
+
+            raw_capture_payload = session_payload.get("capture_payload")
+            if isinstance(raw_capture_payload, dict):
+                self.capture_payload_cache[session_key] = raw_capture_payload
+
+            pending_draft_payload = session_payload.get("pending_draft")
+            if isinstance(pending_draft_payload, dict):
+                self.pending_draft_cache[session_key] = PendingDraft.from_dict(
+                    pending_draft_payload
+                )
+
+            ownership_payload = session_payload.get("ownership")
+            if isinstance(ownership_payload, dict):
+                self.ownership_cache[session_key] = SessionOwnership.from_dict(
+                    ownership_payload
+                )
+
+            audit_payload = session_payload.get("audit_trail")
+            if isinstance(audit_payload, list):
+                audit_entries = [
+                    SessionAuditEntry.from_dict(entry)
+                    for entry in audit_payload
+                    if isinstance(entry, dict)
+                ]
+                if audit_entries:
+                    self.audit_trail_cache[session_key] = audit_entries[
+                        -_MAX_AUDIT_TRAIL_ENTRIES:
+                    ]
+
+    def _serialize_persisted_state(self) -> dict[str, Any]:
+        session_keys = (
+            set(self.capture_payload_cache)
+            | set(self.pending_draft_cache)
+            | set(self.ownership_cache)
+            | set(self.audit_trail_cache)
+        )
+        session_keys.update(self.capture_cache.keys())
+
+        sessions: dict[str, dict[str, Any]] = {}
+        for session_key in session_keys:
+            session_payload: dict[str, Any] = {}
+
+            capture_session = self.capture_cache.get(session_key)
+            if capture_session is not None:
+                session_payload["capture"] = capture_session.to_legacy_dict()
+
+            capture_payload = self.capture_payload_cache.get(session_key)
+            if capture_payload is not None:
+                session_payload["capture_payload"] = capture_payload
+
+            pending_draft = self.pending_draft_cache.get(session_key)
+            if pending_draft is not None:
+                session_payload["pending_draft"] = pending_draft.to_dict()
+
+            ownership = self.ownership_cache.get(session_key)
+            if ownership is not None:
+                session_payload["ownership"] = ownership.to_dict()
+
+            audit_trail = self.audit_trail_cache.get(session_key) or []
+            if audit_trail:
+                session_payload["audit_trail"] = [
+                    entry.to_dict() for entry in audit_trail[-_MAX_AUDIT_TRAIL_ENTRIES:]
+                ]
+
+            if session_payload:
+                sessions[session_key] = session_payload
+
+        return {
+            "version": 1,
+            "sessions": sessions,
+        }
+
+    def _persist_state(self) -> None:
+        if not self._persistence_path:
+            return
+
+        persistence_file = Path(self._persistence_path)
+        persistence_file.parent.mkdir(parents=True, exist_ok=True)
+
+        payload = self._serialize_persisted_state()
+        temp_file = persistence_file.with_suffix(f"{persistence_file.suffix}.tmp")
+        temp_file.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temp_file, persistence_file)
 
     def get_ownership(self, session_key: str) -> dict[str, str] | None:
         ownership = self.ownership_cache.get(session_key)
@@ -238,6 +415,7 @@ class LocalWorkerSemiAutoSessionService:
         self.capture_cache.store(session_key, build_capture_session(payload))
         self.capture_payload_cache[session_key] = payload
         self.pending_draft_cache.pop(session_key, None)
+        self._persist_state()
         return payload
 
     async def capture(
@@ -306,6 +484,7 @@ class LocalWorkerSemiAutoSessionService:
                 operator_id=ownership.operator_id,
                 conversation_id=pending_draft.conversation_id,
             )
+        self._persist_state()
         return pending_draft
 
     async def pickup(
@@ -382,6 +561,7 @@ class LocalWorkerSemiAutoSessionService:
                     operator_id=ownership.operator_id,
                     conversation_id=updated_draft.conversation_id,
                 )
+            self._persist_state()
             return updated_draft
 
     async def send(self, session_key: str, *, operator_id: str | None = None):
@@ -422,6 +602,7 @@ class LocalWorkerSemiAutoSessionService:
                     status=str(payload.get("status") or "") or None,
                 )
             self.ownership_cache.pop(session_key, None)
+            self._persist_state()
             return payload
 
     async def discard(
@@ -449,4 +630,5 @@ class LocalWorkerSemiAutoSessionService:
                     conversation_id=pending_draft.conversation_id,
                 )
             self.ownership_cache.pop(session_key, None)
+            self._persist_state()
             return pending_draft
