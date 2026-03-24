@@ -154,10 +154,15 @@ class LocalWorkerSemiAutoSessionServiceTests(unittest.IsolatedAsyncioTestCase):
         pending_draft = await service.draft(
             "session-1",
             provider=provider,
+            operator_id="alice",
             operator_instruction="请简短",
         )
-        edited_draft = service.edit("session-1", "您好，这是人工修改后的版本。")
-        reply_payload = await service.send("session-1")
+        edited_draft = await service.edit(
+            "session-1",
+            "您好，这是人工修改后的版本。",
+            operator_id="alice",
+        )
+        reply_payload = await service.send("session-1", operator_id="alice")
 
         self.assertEqual(pending_draft.reply_text, "您好，我们稍后把价格方案发给您。")
         self.assertEqual(edited_draft.reply_text, "您好，这是人工修改后的版本。")
@@ -181,6 +186,11 @@ class LocalWorkerSemiAutoSessionServiceTests(unittest.IsolatedAsyncioTestCase):
                     "expected_context_token": "ctx-123",
                 }
             ],
+        )
+        self.assertIsNone(service.ownership_cache.get("session-1"))
+        self.assertEqual(
+            [entry.action for entry in service.audit_trail_cache["session-1"]],
+            ["edit", "send"],
         )
         self.assertNotIn("session-1", service.capture_cache)
         self.assertNotIn("session-1", service.capture_payload_cache)
@@ -216,10 +226,132 @@ class LocalWorkerSemiAutoSessionServiceTests(unittest.IsolatedAsyncioTestCase):
         )
 
         await service.capture("session-1", "客户A")
-        await service.draft("session-1", provider=object())
-        discarded = service.discard("session-1")
+        await service.draft("session-1", provider=object(), operator_id="alice")
+        discarded = await service.discard("session-1", operator_id="alice")
 
         self.assertEqual(discarded.reply_text, "您好，我们稍后把价格方案发给您。")
         self.assertIn("session-1", service.capture_cache)
         self.assertIn("session-1", service.capture_payload_cache)
         self.assertNotIn("session-1", service.pending_draft_cache)
+        self.assertIsNone(service.ownership_cache.get("session-1"))
+        self.assertEqual(
+            [entry.action for entry in service.audit_trail_cache["session-1"]],
+            ["discard"],
+        )
+
+    async def test_pending_draft_owner_blocks_other_operator_mutations(self) -> None:
+        module = load_service_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        class FakeClient:
+            async def capture_conversation(self, conversation_id):
+                return {
+                    "requestId": "req-capture",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-123",
+                    "context": {"messages": [{"role": "customer", "text": "你好"}]},
+                }
+
+        async def fake_draft_generator(payload, *, provider, operator_instruction=""):
+            del payload, provider, operator_instruction
+            return "您好，我们稍后把价格方案发给您。"
+
+        service = module.LocalWorkerSemiAutoSessionService(
+            client=FakeClient(),
+            draft_generator=fake_draft_generator,
+        )
+
+        await service.capture("session-1", "客户A")
+        await service.draft("session-1", provider=object(), operator_id="alice")
+
+        with self.assertRaises(module.SemiAutoSessionError) as ctx:
+            await service.edit(
+                "session-1",
+                "您好，这是另一个操作员修改的版本。",
+                operator_id="bob",
+            )
+
+        self.assertEqual(ctx.exception.code, "ownership_conflict")
+        self.assertEqual(ctx.exception.details["owner_operator_id"], "alice")
+        self.assertEqual(
+            service.ownership_cache["session-1"].operator_id,
+            "alice",
+        )
+
+    async def test_send_records_audit_and_blocks_duplicate_submit(self) -> None:
+        module = load_service_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        class FakeClient:
+            def __init__(self) -> None:
+                self.reply_calls = []
+
+            async def capture_conversation(self, conversation_id):
+                return {
+                    "requestId": "req-capture",
+                    "status": "ok",
+                    "conversationId": conversation_id,
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                    "contextToken": "ctx-123",
+                    "context": {"messages": [{"role": "customer", "text": "你好"}]},
+                }
+
+            async def reply_in_conversation(
+                self,
+                *,
+                conversation_id,
+                reply_text,
+                expected_context_token,
+            ):
+                self.reply_calls.append(
+                    {
+                        "conversation_id": conversation_id,
+                        "reply_text": reply_text,
+                        "expected_context_token": expected_context_token,
+                    }
+                )
+                return {
+                    "requestId": "req-reply",
+                    "status": "sent",
+                    "conversationId": conversation_id,
+                }
+
+        async def fake_draft_generator(payload, *, provider, operator_instruction=""):
+            del payload, provider, operator_instruction
+            return "您好，我们稍后把价格方案发给您。"
+
+        client = FakeClient()
+        service = module.LocalWorkerSemiAutoSessionService(
+            client=client,
+            draft_generator=fake_draft_generator,
+        )
+
+        pending_draft = await service.pickup(
+            "session-1",
+            "客户A",
+            provider=object(),
+            operator_id="alice",
+        )
+        self.assertEqual(pending_draft.reply_text, "您好，我们稍后把价格方案发给您。")
+
+        await service.edit(
+            "session-1",
+            "您好，这是人工修改后的版本。",
+            operator_id="alice",
+        )
+        reply_payload = await service.send("session-1", operator_id="alice")
+
+        with self.assertRaises(module.SemiAutoSessionError) as ctx:
+            await service.send("session-1", operator_id="alice")
+
+        self.assertEqual(reply_payload["status"], "sent")
+        self.assertEqual(ctx.exception.code, "duplicate_send_blocked")
+        self.assertEqual(
+            [entry.action for entry in service.audit_trail_cache["session-1"]],
+            ["pickup", "edit", "send"],
+        )
+        self.assertIsNone(service.ownership_cache.get("session-1"))

@@ -73,6 +73,16 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         username = getattr(g, "username", "dashboard")
         return f"dashboard:wecom-local-worker:{username}"
 
+    def _resolve_operator_id(self, payload: dict[str, Any] | None = None) -> str:
+        raw_payload = payload or {}
+        raw_operator_id = raw_payload.get("operator_id")
+        operator_id = (
+            str(raw_operator_id).strip() if raw_operator_id is not None else ""
+        )
+        if operator_id:
+            return operator_id
+        return str(getattr(g, "username", "dashboard"))
+
     async def _resolve_provider(
         self,
         payload: dict[str, Any] | None = None,
@@ -125,6 +135,8 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             ),
             "capture_payload": capture_payload,
             "pending_draft": self._serialize_pending_draft(pending_draft),
+            "ownership": self.service.get_ownership(session_key),
+            "audit_trail": self.service.get_audit_trail(session_key),
         }
 
     @staticmethod
@@ -189,6 +201,21 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 "request_id": error.request_id,
                 "payload": error.payload,
             },
+        )
+
+    def _session_error(
+        self,
+        *,
+        action: str,
+        session_key: str,
+        error: SemiAutoSessionError,
+    ) -> dict[str, Any]:
+        return self._error(
+            str(error),
+            action=action,
+            code=error.code,
+            session_key=session_key,
+            details=error.details or None,
         )
 
     async def get_state(self):
@@ -284,6 +311,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
     async def capture(self):
         payload = await request.get_json(silent=True) or {}
         session_key = self._resolve_session_key(payload)
+        operator_id = self._resolve_operator_id(payload)
         conversation_id = str(payload.get("conversation_id") or "").strip()
         if not conversation_id:
             return self._error(
@@ -294,7 +322,11 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 details={"field": "conversation_id"},
             )
         try:
-            worker_payload = await self.service.capture(session_key, conversation_id)
+            worker_payload = await self.service.capture(
+                session_key,
+                conversation_id,
+                operator_id=operator_id,
+            )
         except ValueError as error:
             return self._error(
                 str(error),
@@ -308,6 +340,12 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 session_key=session_key,
                 error=error,
             )
+        except SemiAutoSessionError as error:
+            return self._session_error(
+                action="capture",
+                session_key=session_key,
+                error=error,
+            )
         return self._ok(
             action="capture",
             state=self._build_state(session_key),
@@ -317,6 +355,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
     async def pickup(self):
         payload = await request.get_json(silent=True) or {}
         session_key = self._resolve_session_key(payload)
+        operator_id = self._resolve_operator_id(payload)
         target = str(
             payload.get("target") or payload.get("conversation_id") or ""
         ).strip()
@@ -344,6 +383,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 session_key,
                 target,
                 provider=provider,
+                operator_id=operator_id,
                 operator_instruction=str(payload.get("operator_instruction") or ""),
             )
         except ValueError as error:
@@ -360,11 +400,10 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 error=error,
             )
         except SemiAutoSessionError as error:
-            return self._error(
-                str(error),
+            return self._session_error(
                 action="pickup",
-                code="session_error",
                 session_key=session_key,
+                error=error,
             )
         except Exception as error:
             return self._error(
@@ -384,6 +423,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
     async def draft(self):
         payload = await request.get_json(silent=True) or {}
         session_key = self._resolve_session_key(payload)
+        operator_id = self._resolve_operator_id(payload)
         provider, provider_error = await self._resolve_provider(payload)
         if provider_error:
             return self._error(
@@ -398,14 +438,14 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             pending_draft = await self.service.draft(
                 session_key,
                 provider=provider,
+                operator_id=operator_id,
                 operator_instruction=str(payload.get("operator_instruction") or ""),
             )
         except SemiAutoSessionError as error:
-            return self._error(
-                str(error),
+            return self._session_error(
                 action="draft",
-                code="session_error",
                 session_key=session_key,
+                error=error,
             )
         except Exception as error:
             return self._error(
@@ -425,6 +465,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
     async def edit(self):
         payload = await request.get_json(silent=True) or {}
         session_key = self._resolve_session_key(payload)
+        operator_id = self._resolve_operator_id(payload)
         reply_text = str(payload.get("reply_text") or "").strip()
         if not reply_text:
             return self._error(
@@ -436,13 +477,16 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             )
 
         try:
-            pending_draft = self.service.edit(session_key, reply_text)
+            pending_draft = await self.service.edit(
+                session_key,
+                reply_text,
+                operator_id=operator_id,
+            )
         except SemiAutoSessionError as error:
-            return self._error(
-                str(error),
+            return self._session_error(
                 action="edit",
-                code="session_error",
                 session_key=session_key,
+                error=error,
             )
 
         return self._ok(
@@ -454,8 +498,12 @@ class WecomLocalWorkerSemiAutoRoute(Route):
     async def send(self):
         payload = await request.get_json(silent=True) or {}
         session_key = self._resolve_session_key(payload)
+        operator_id = self._resolve_operator_id(payload)
         try:
-            worker_payload = await self.service.send(session_key)
+            worker_payload = await self.service.send(
+                session_key,
+                operator_id=operator_id,
+            )
         except ValueError as error:
             return self._error(
                 str(error),
@@ -470,11 +518,10 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 error=error,
             )
         except SemiAutoSessionError as error:
-            return self._error(
-                str(error),
+            return self._session_error(
                 action="send",
-                code="session_error",
                 session_key=session_key,
+                error=error,
             )
         return self._ok(
             action="send",
@@ -485,14 +532,17 @@ class WecomLocalWorkerSemiAutoRoute(Route):
     async def discard(self):
         payload = await request.get_json(silent=True) or {}
         session_key = self._resolve_session_key(payload)
+        operator_id = self._resolve_operator_id(payload)
         try:
-            discarded = self.service.discard(session_key)
+            discarded = await self.service.discard(
+                session_key,
+                operator_id=operator_id,
+            )
         except SemiAutoSessionError as error:
-            return self._error(
-                str(error),
+            return self._session_error(
                 action="discard",
-                code="session_error",
                 session_key=session_key,
+                error=error,
             )
         return self._ok(
             action="discard",

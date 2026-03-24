@@ -64,6 +64,7 @@ These endpoints expose the same manual-confirmation flow used by the Dashboard a
 
 - If `session_key` is omitted, AstrBot defaults to `openapi:wecom-local-worker:api_key:<key_id>`.
 - If your external program manages multiple review flows at once, pass an explicit `session_key`.
+- If multiple humans may reuse the same API key and `session_key`, you can pass an explicit `operator_id` on mutating endpoints so AstrBot can apply lightweight ownership checks.
 - `GET /state` accepts `session_key` as a query param. The other endpoints accept it in the JSON body.
 
 ### Response envelope
@@ -73,6 +74,8 @@ All WeCom semi-auto endpoints now use the same application-level envelope:
 - Success payloads return `status="ok"` and always include `data.action` + `data.state`.
 - Error payloads return `status="error"`, keep the human-readable `message`, and also include `data.action`, `data.state`, and `data.error`.
 - `data.error.code` is stable for client-side branching. `data.error.details` carries per-error fields such as `field`, `provider_id`, `status_code`, `reason`, and `request_id`.
+- `data.state.ownership` shows who currently owns a pending semi-auto session, and `data.state.audit_trail` keeps the recent `pickup / edit / send / discard` actions for operator-facing tracing.
+- Repeated `send` calls on the same finished session now return `data.error.code = "duplicate_send_blocked"` instead of silently racing.
 
 Example success payload:
 

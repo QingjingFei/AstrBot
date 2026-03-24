@@ -166,6 +166,7 @@ curl -N 'http://localhost:6185/api/v1/chat' \
 
 - 如果不传 `session_key`，服务端会默认使用 `openapi:wecom-local-worker:api_key:<key_id>` 作为缓存键。
 - 如果外部程序要同时管理多条半自动会话，建议显式传 `session_key`。
+- 如果多个真人操作员会共用同一个 API Key 和 `session_key`，可以在写接口里显式传 `operator_id`，让 AstrBot 做轻量 ownership 校验。
 - `GET /state` 支持把 `session_key` 放在 query 参数里，其余接口放在 JSON body 里。
 
 ### 返回包裹结构
@@ -175,6 +176,8 @@ curl -N 'http://localhost:6185/api/v1/chat' \
 - 成功时返回 `status="ok"`，并且始终带上 `data.action` 和 `data.state`。
 - 失败时返回 `status="error"`，保留可读的 `message`，同时带上 `data.action`、`data.state`、`data.error`。
 - `data.error.code` 用于稳定分支判断；`data.error.details` 会补充 `field`、`provider_id`、`status_code`、`reason`、`request_id` 等细节。
+- `data.state.ownership` 用来表示当前待处理半自动会话由谁持有，`data.state.audit_trail` 会保留最近的 `pickup / edit / send / discard` 轨迹，便于操作员排查。
+- 同一个已完成会话上的重复 `send` 会返回 `data.error.code = "duplicate_send_blocked"`，避免双击误发。
 
 成功返回示例：
 

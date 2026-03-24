@@ -2598,6 +2598,22 @@
                 "type": "null"
               }
             ]
+          },
+          "ownership": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionOwnership"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "audit_trail": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionAuditEntry"
+            }
           }
         }
       },
@@ -2655,7 +2671,9 @@
               "provider_not_found",
               "session_error",
               "draft_generation_failed",
-              "local_worker_request_failed"
+              "local_worker_request_failed",
+              "ownership_conflict",
+              "duplicate_send_blocked"
             ]
           },
           "details": {
@@ -2746,6 +2764,10 @@
           "session_key": {
             "type": "string",
             "description": "Optional cache key. Defaults to openapi:wecom-local-worker:api_key:<key_id> when omitted."
+          },
+          "operator_id": {
+            "type": "string",
+            "description": "Optional operator identity used for lightweight ownership checks when multiple humans share one API key/session_key."
           }
         }
       },
@@ -2858,6 +2880,69 @@
             }
           }
         ]
+      },
+      "SessionOwnership": {
+        "type": "object",
+        "required": [
+          "operator_id",
+          "acquired_at",
+          "last_action",
+          "last_action_at"
+        ],
+        "properties": {
+          "operator_id": {
+            "type": "string"
+          },
+          "acquired_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_action": {
+            "type": "string"
+          },
+          "last_action_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SessionAuditEntry": {
+        "type": "object",
+        "required": [
+          "action",
+          "operator_id",
+          "at"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "operator_id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "conversation_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       }
     }
   }

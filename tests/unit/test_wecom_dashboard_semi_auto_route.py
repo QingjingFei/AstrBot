@@ -4,7 +4,7 @@ import importlib
 import unittest
 from types import SimpleNamespace
 
-from quart import Quart, g
+from quart import Quart, g, request
 
 from astrbot.core.platform.sources.wecom.local_worker import (
     LocalWorkerSemiAutoSessionService,
@@ -101,7 +101,7 @@ def build_test_app(*, route_cls, service, provider_manager) -> Quart:
 
     @app.before_request
     async def inject_user():
-        g.username = "dashboard-admin"
+        g.username = request.headers.get("X-Test-User", "dashboard-admin")
 
     route_cls(
         RouteContext(config={}, app=app),
@@ -206,6 +206,11 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(send_data["data"]["worker"]["status"], "sent")
         self.assertIsNone(send_data["data"]["state"]["pending_draft"])
         self.assertIsNone(send_data["data"]["state"]["capture"])
+        self.assertIsNone(send_data["data"]["state"]["ownership"])
+        self.assertEqual(
+            [entry["action"] for entry in send_data["data"]["state"]["audit_trail"]],
+            ["pickup", "edit", "send"],
+        )
         self.assertEqual(
             worker_client.reply_calls,
             [
@@ -290,4 +295,92 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             peek_data["data"]["state"]["session_key"],
             "dashboard:wecom-local-worker:dashboard-admin",
+        )
+
+    async def test_other_dashboard_user_cannot_edit_owned_pending_draft(self) -> None:
+        module = load_route_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        service = LocalWorkerSemiAutoSessionService(
+            client=FakeClient(),
+            draft_generator=fake_draft_generator,
+        )
+        app = build_test_app(
+            route_cls=module.WecomLocalWorkerSemiAutoRoute,
+            service=service,
+            provider_manager=FakeProviderManager(provider=object()),
+        )
+        test_client = app.test_client()
+
+        pickup_res = await test_client.post(
+            "/api/wecom/local-worker/semi-auto/pickup",
+            json={"session_key": "shared-session", "target": "客户A"},
+            headers={"X-Test-User": "alice"},
+        )
+        pickup_data = await pickup_res.get_json()
+        self.assertEqual(pickup_data["status"], "ok")
+        self.assertEqual(
+            pickup_data["data"]["state"]["ownership"]["operator_id"],
+            "alice",
+        )
+
+        edit_res = await test_client.post(
+            "/api/wecom/local-worker/semi-auto/edit",
+            json={
+                "session_key": "shared-session",
+                "reply_text": "您好，这是 Bob 改的。",
+            },
+            headers={"X-Test-User": "bob"},
+        )
+        edit_data = await edit_res.get_json()
+        self.assertEqual(edit_data["status"], "error")
+        self.assertEqual(
+            edit_data["data"]["error"]["code"],
+            "ownership_conflict",
+        )
+        self.assertEqual(
+            edit_data["data"]["error"]["details"]["owner_operator_id"],
+            "alice",
+        )
+
+    async def test_duplicate_send_returns_specific_error_code(self) -> None:
+        module = load_route_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        service = LocalWorkerSemiAutoSessionService(
+            client=FakeClient(),
+            draft_generator=fake_draft_generator,
+        )
+        app = build_test_app(
+            route_cls=module.WecomLocalWorkerSemiAutoRoute,
+            service=service,
+            provider_manager=FakeProviderManager(provider=object()),
+        )
+        test_client = app.test_client()
+
+        pickup_res = await test_client.post(
+            "/api/wecom/local-worker/semi-auto/pickup",
+            json={"target": "客户A"},
+        )
+        pickup_data = await pickup_res.get_json()
+        self.assertEqual(pickup_data["status"], "ok")
+
+        send_res = await test_client.post(
+            "/api/wecom/local-worker/semi-auto/send",
+            json={},
+        )
+        send_data = await send_res.get_json()
+        self.assertEqual(send_data["status"], "ok")
+
+        duplicate_res = await test_client.post(
+            "/api/wecom/local-worker/semi-auto/send",
+            json={},
+        )
+        duplicate_data = await duplicate_res.get_json()
+        self.assertEqual(duplicate_data["status"], "error")
+        self.assertEqual(
+            duplicate_data["data"]["error"]["code"],
+            "duplicate_send_blocked",
         )

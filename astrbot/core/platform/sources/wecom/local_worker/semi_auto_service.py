@@ -2,14 +2,22 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 from astrbot.core.provider.provider import Provider
+from astrbot.core.utils.session_lock import session_lock_manager
 
 from .client import LocalWorkerClient
 from .session_cache import CaptureSessionCache, build_capture_session
 
 DraftGenerator = Callable[..., Awaitable[str]]
+_SESSION_LOCK_PREFIX = "wecom-local-worker-semi-auto"
+_MAX_AUDIT_TRAIL_ENTRIES = 20
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 @dataclass(slots=True)
@@ -19,8 +27,53 @@ class PendingDraft:
     reply_text: str
 
 
+@dataclass(slots=True)
+class SessionOwnership:
+    operator_id: str
+    acquired_at: str
+    last_action: str
+    last_action_at: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "operator_id": self.operator_id,
+            "acquired_at": self.acquired_at,
+            "last_action": self.last_action,
+            "last_action_at": self.last_action_at,
+        }
+
+
+@dataclass(slots=True)
+class SessionAuditEntry:
+    action: str
+    operator_id: str
+    at: str
+    conversation_id: str | None = None
+    request_id: str | None = None
+    status: str | None = None
+
+    def to_dict(self) -> dict[str, str | None]:
+        return {
+            "action": self.action,
+            "operator_id": self.operator_id,
+            "at": self.at,
+            "conversation_id": self.conversation_id,
+            "request_id": self.request_id,
+            "status": self.status,
+        }
+
+
 class SemiAutoSessionError(Exception):
-    pass
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "session_error",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.details = details or {}
 
 
 class LocalWorkerSemiAutoSessionService:
@@ -38,11 +91,17 @@ class LocalWorkerSemiAutoSessionService:
         self.inbox_cache: dict[str, list[dict[str, Any]]] = {}
         self.capture_payload_cache: dict[str, dict[str, Any]] = {}
         self.pending_draft_cache: dict[str, PendingDraft] = {}
+        self.ownership_cache: dict[str, SessionOwnership] = {}
+        self.audit_trail_cache: dict[str, list[SessionAuditEntry]] = {}
 
     def _get_client(self):
         if self._client is None:
             self._client = self._client_factory()
         return self._client
+
+    @staticmethod
+    def _build_lock_key(session_key: str) -> str:
+        return f"{_SESSION_LOCK_PREFIX}:{session_key}"
 
     def _resolve_target(self, session_key: str, raw_target: str) -> str:
         target = raw_target.strip()
@@ -58,6 +117,88 @@ class LocalWorkerSemiAutoSessionService:
         return str(
             conversation.get("conversationId") or conversation.get("name") or target
         )
+
+    def get_ownership(self, session_key: str) -> dict[str, str] | None:
+        ownership = self.ownership_cache.get(session_key)
+        if ownership is None:
+            return None
+        return ownership.to_dict()
+
+    def get_audit_trail(self, session_key: str) -> list[dict[str, str | None]]:
+        return [
+            entry.to_dict() for entry in self.audit_trail_cache.get(session_key) or []
+        ]
+
+    def _last_audit_action(self, session_key: str) -> str | None:
+        audit_trail = self.audit_trail_cache.get(session_key) or []
+        if not audit_trail:
+            return None
+        return audit_trail[-1].action
+
+    def _append_audit_entry(
+        self,
+        session_key: str,
+        *,
+        action: str,
+        operator_id: str,
+        conversation_id: str | None = None,
+        request_id: str | None = None,
+        status: str | None = None,
+    ) -> None:
+        audit_trail = self.audit_trail_cache.setdefault(session_key, [])
+        audit_trail.append(
+            SessionAuditEntry(
+                action=action,
+                operator_id=operator_id,
+                at=_utc_now_iso(),
+                conversation_id=conversation_id,
+                request_id=request_id,
+                status=status,
+            )
+        )
+        if len(audit_trail) > _MAX_AUDIT_TRAIL_ENTRIES:
+            del audit_trail[:-_MAX_AUDIT_TRAIL_ENTRIES]
+
+    def _touch_or_claim_owner(
+        self,
+        session_key: str,
+        *,
+        operator_id: str | None,
+        action: str,
+        claim_if_missing: bool,
+    ) -> SessionOwnership | None:
+        if operator_id is None:
+            operator_id = ""
+        normalized_operator_id = operator_id.strip()
+
+        ownership = self.ownership_cache.get(session_key)
+        if ownership is None:
+            if not claim_if_missing or not normalized_operator_id:
+                return None
+            now = _utc_now_iso()
+            ownership = SessionOwnership(
+                operator_id=normalized_operator_id,
+                acquired_at=now,
+                last_action=action,
+                last_action_at=now,
+            )
+            self.ownership_cache[session_key] = ownership
+            return ownership
+
+        if ownership.operator_id != normalized_operator_id:
+            raise SemiAutoSessionError(
+                "当前会话正由其他操作员处理，请等待其完成或改用新的 session_key。",
+                code="ownership_conflict",
+                details={
+                    "owner_operator_id": ownership.operator_id,
+                    "requested_operator_id": normalized_operator_id,
+                    "action": action,
+                },
+            )
+
+        ownership.last_action = action
+        ownership.last_action_at = _utc_now_iso()
+        return ownership
 
     async def health(self):
         client = self._get_client()
@@ -78,7 +219,20 @@ class LocalWorkerSemiAutoSessionService:
             self._resolve_target(session_key, target)
         )
 
-    async def capture(self, session_key: str, conversation_id: str):
+    async def _capture_locked(
+        self,
+        session_key: str,
+        conversation_id: str,
+        *,
+        operator_id: str | None = None,
+    ) -> dict[str, Any]:
+        self._touch_or_claim_owner(
+            session_key,
+            operator_id=operator_id,
+            action="capture",
+            claim_if_missing=False,
+        )
+
         client = self._get_client()
         payload = await client.capture_conversation(conversation_id.strip())
         self.capture_cache.store(session_key, build_capture_session(payload))
@@ -86,41 +240,47 @@ class LocalWorkerSemiAutoSessionService:
         self.pending_draft_cache.pop(session_key, None)
         return payload
 
-    async def pickup(
+    async def capture(
         self,
         session_key: str,
-        target: str,
+        conversation_id: str,
         *,
-        provider: Provider | None,
-        operator_instruction: str = "",
-    ) -> PendingDraft:
-        await self.capture(
-            session_key,
-            self._resolve_target(session_key, target),
-        )
-        return await self.draft(
-            session_key,
-            provider=provider,
-            operator_instruction=operator_instruction,
-        )
+        operator_id: str | None = None,
+    ):
+        async with session_lock_manager.acquire_lock(self._build_lock_key(session_key)):
+            return await self._capture_locked(
+                session_key,
+                conversation_id,
+                operator_id=operator_id,
+            )
 
-    async def draft(
+    async def _draft_locked(
         self,
         session_key: str,
         *,
         provider: Provider | None,
+        operator_id: str | None = None,
         operator_instruction: str = "",
+        ownership_action: str,
+        audit_action: str | None = None,
     ) -> PendingDraft:
         capture_payload = self.capture_payload_cache.get(session_key)
         capture_session = self.capture_cache.get(session_key)
         if capture_payload is None or capture_session is None:
             raise SemiAutoSessionError(
-                "当前会话没有缓存的 capture 上下文，请先运行 /wecomdraft capture <conversation-id-or-title>。"
+                "当前会话没有缓存的 capture 上下文，请先运行 /wecomdraft capture <conversation-id-or-title>。",
             )
         if provider is None:
             raise SemiAutoSessionError(
-                "当前会话没有可用的对话模型 provider，请先在 AstrBot 中配置 Chat Completion provider。"
+                "当前会话没有可用的对话模型 provider，请先在 AstrBot 中配置 Chat Completion provider。",
             )
+
+        self._touch_or_claim_owner(
+            session_key,
+            operator_id=operator_id,
+            action=ownership_action,
+            claim_if_missing=False,
+        )
 
         reply_text = await self._draft_generator(
             capture_payload,
@@ -133,43 +293,160 @@ class LocalWorkerSemiAutoSessionService:
             reply_text=reply_text,
         )
         self.pending_draft_cache[session_key] = pending_draft
+        ownership = self._touch_or_claim_owner(
+            session_key,
+            operator_id=operator_id,
+            action=ownership_action,
+            claim_if_missing=True,
+        )
+        if audit_action and ownership is not None:
+            self._append_audit_entry(
+                session_key,
+                action=audit_action,
+                operator_id=ownership.operator_id,
+                conversation_id=pending_draft.conversation_id,
+            )
         return pending_draft
 
-    def edit(self, session_key: str, reply_text: str) -> PendingDraft:
-        pending_draft = self.pending_draft_cache.get(session_key)
-        if pending_draft is None:
-            raise SemiAutoSessionError(
-                "当前会话没有待编辑的 draft，请先运行 /wecomdraft draft。"
+    async def pickup(
+        self,
+        session_key: str,
+        target: str,
+        *,
+        provider: Provider | None,
+        operator_id: str | None = None,
+        operator_instruction: str = "",
+    ) -> PendingDraft:
+        async with session_lock_manager.acquire_lock(self._build_lock_key(session_key)):
+            await self._capture_locked(
+                session_key,
+                self._resolve_target(session_key, target),
+                operator_id=operator_id,
+            )
+            return await self._draft_locked(
+                session_key,
+                provider=provider,
+                operator_id=operator_id,
+                operator_instruction=operator_instruction,
+                ownership_action="pickup",
+                audit_action="pickup",
             )
 
-        updated_draft = PendingDraft(
-            conversation_id=pending_draft.conversation_id,
-            context_token=pending_draft.context_token,
-            reply_text=reply_text.strip(),
-        )
-        self.pending_draft_cache[session_key] = updated_draft
-        return updated_draft
-
-    async def send(self, session_key: str):
-        pending_draft = self.pending_draft_cache.get(session_key)
-        if pending_draft is None:
-            raise SemiAutoSessionError(
-                "当前会话没有待发送的 draft，请先运行 /wecomdraft draft。"
+    async def draft(
+        self,
+        session_key: str,
+        *,
+        provider: Provider | None,
+        operator_id: str | None = None,
+        operator_instruction: str = "",
+    ) -> PendingDraft:
+        async with session_lock_manager.acquire_lock(self._build_lock_key(session_key)):
+            return await self._draft_locked(
+                session_key,
+                provider=provider,
+                operator_id=operator_id,
+                operator_instruction=operator_instruction,
+                ownership_action="draft",
             )
 
-        client = self._get_client()
-        payload = await client.reply_in_conversation(
-            conversation_id=pending_draft.conversation_id,
-            reply_text=pending_draft.reply_text,
-            expected_context_token=pending_draft.context_token,
-        )
-        self.pending_draft_cache.pop(session_key, None)
-        self.capture_cache.pop(session_key, None)
-        self.capture_payload_cache.pop(session_key, None)
-        return payload
+    async def edit(
+        self,
+        session_key: str,
+        reply_text: str,
+        *,
+        operator_id: str | None = None,
+    ) -> PendingDraft:
+        async with session_lock_manager.acquire_lock(self._build_lock_key(session_key)):
+            pending_draft = self.pending_draft_cache.get(session_key)
+            if pending_draft is None:
+                raise SemiAutoSessionError(
+                    "当前会话没有待编辑的 draft，请先运行 /wecomdraft draft。",
+                )
 
-    def discard(self, session_key: str) -> PendingDraft:
-        discarded = self.pending_draft_cache.pop(session_key, None)
-        if discarded is None:
-            raise SemiAutoSessionError("当前会话没有待丢弃的 draft。")
-        return discarded
+            ownership = self._touch_or_claim_owner(
+                session_key,
+                operator_id=operator_id,
+                action="edit",
+                claim_if_missing=True,
+            )
+            updated_draft = PendingDraft(
+                conversation_id=pending_draft.conversation_id,
+                context_token=pending_draft.context_token,
+                reply_text=reply_text.strip(),
+            )
+            self.pending_draft_cache[session_key] = updated_draft
+            if ownership is not None:
+                self._append_audit_entry(
+                    session_key,
+                    action="edit",
+                    operator_id=ownership.operator_id,
+                    conversation_id=updated_draft.conversation_id,
+                )
+            return updated_draft
+
+    async def send(self, session_key: str, *, operator_id: str | None = None):
+        async with session_lock_manager.acquire_lock(self._build_lock_key(session_key)):
+            pending_draft = self.pending_draft_cache.get(session_key)
+            if pending_draft is None:
+                if self._last_audit_action(session_key) == "send":
+                    raise SemiAutoSessionError(
+                        "当前会话的 draft 已发送完成，请先重新 pickup 或 draft。",
+                        code="duplicate_send_blocked",
+                    )
+                raise SemiAutoSessionError(
+                    "当前会话没有待发送的 draft，请先运行 /wecomdraft draft。",
+                )
+
+            ownership = self._touch_or_claim_owner(
+                session_key,
+                operator_id=operator_id,
+                action="send",
+                claim_if_missing=True,
+            )
+            client = self._get_client()
+            payload = await client.reply_in_conversation(
+                conversation_id=pending_draft.conversation_id,
+                reply_text=pending_draft.reply_text,
+                expected_context_token=pending_draft.context_token,
+            )
+            self.pending_draft_cache.pop(session_key, None)
+            self.capture_cache.pop(session_key, None)
+            self.capture_payload_cache.pop(session_key, None)
+            if ownership is not None:
+                self._append_audit_entry(
+                    session_key,
+                    action="send",
+                    operator_id=ownership.operator_id,
+                    conversation_id=pending_draft.conversation_id,
+                    request_id=str(payload.get("requestId") or "") or None,
+                    status=str(payload.get("status") or "") or None,
+                )
+            self.ownership_cache.pop(session_key, None)
+            return payload
+
+    async def discard(
+        self,
+        session_key: str,
+        *,
+        operator_id: str | None = None,
+    ) -> PendingDraft:
+        async with session_lock_manager.acquire_lock(self._build_lock_key(session_key)):
+            pending_draft = self.pending_draft_cache.pop(session_key, None)
+            if pending_draft is None:
+                raise SemiAutoSessionError("当前会话没有待丢弃的 draft。")
+
+            ownership = self._touch_or_claim_owner(
+                session_key,
+                operator_id=operator_id,
+                action="discard",
+                claim_if_missing=True,
+            )
+            if ownership is not None:
+                self._append_audit_entry(
+                    session_key,
+                    action="discard",
+                    operator_id=ownership.operator_id,
+                    conversation_id=pending_draft.conversation_id,
+                )
+            self.ownership_cache.pop(session_key, None)
+            return pending_draft

@@ -78,11 +78,14 @@ class LocalWorkerSemiAutoOpenAPIClient:
         payload: dict[str, Any] | None = None,
         *,
         session_key: str | None = None,
+        operator_id: str | None = None,
     ) -> dict[str, Any] | None:
         built_payload = dict(payload or {})
         resolved_session_key = self._resolve_session_key(session_key)
         if resolved_session_key:
             built_payload["session_key"] = resolved_session_key
+        if operator_id is not None and str(operator_id).strip():
+            built_payload["operator_id"] = str(operator_id).strip()
         return built_payload or None
 
     def _build_query_params(self, *, session_key: str | None = None) -> dict[str, str]:
@@ -154,13 +157,20 @@ class LocalWorkerSemiAutoOpenAPIClient:
             body=self._build_json_payload({"target": target}, session_key=session_key),
         )
 
-    async def capture(self, conversation_id: str, *, session_key: str | None = None):
+    async def capture(
+        self,
+        conversation_id: str,
+        *,
+        session_key: str | None = None,
+        operator_id: str | None = None,
+    ):
         return await self.request(
             "POST",
             "/api/v1/im/wecom/local-worker/semi-auto/capture",
             body=self._build_json_payload(
                 {"conversation_id": conversation_id},
                 session_key=session_key,
+                operator_id=operator_id,
             ),
         )
 
@@ -171,6 +181,7 @@ class LocalWorkerSemiAutoOpenAPIClient:
         operator_instruction: str = "",
         provider_id: str | None = None,
         session_key: str | None = None,
+        operator_id: str | None = None,
     ):
         payload: dict[str, Any] = {
             "target": target,
@@ -181,7 +192,11 @@ class LocalWorkerSemiAutoOpenAPIClient:
         return await self.request(
             "POST",
             "/api/v1/im/wecom/local-worker/semi-auto/pickup",
-            body=self._build_json_payload(payload, session_key=session_key),
+            body=self._build_json_payload(
+                payload,
+                session_key=session_key,
+                operator_id=operator_id,
+            ),
         )
 
     async def draft(
@@ -190,6 +205,7 @@ class LocalWorkerSemiAutoOpenAPIClient:
         operator_instruction: str = "",
         provider_id: str | None = None,
         session_key: str | None = None,
+        operator_id: str | None = None,
     ):
         payload: dict[str, Any] = {"operator_instruction": operator_instruction}
         if provider_id:
@@ -197,29 +213,56 @@ class LocalWorkerSemiAutoOpenAPIClient:
         return await self.request(
             "POST",
             "/api/v1/im/wecom/local-worker/semi-auto/draft",
-            body=self._build_json_payload(payload, session_key=session_key),
+            body=self._build_json_payload(
+                payload,
+                session_key=session_key,
+                operator_id=operator_id,
+            ),
         )
 
-    async def edit(self, reply_text: str, *, session_key: str | None = None):
+    async def edit(
+        self,
+        reply_text: str,
+        *,
+        session_key: str | None = None,
+        operator_id: str | None = None,
+    ):
         return await self.request(
             "POST",
             "/api/v1/im/wecom/local-worker/semi-auto/edit",
             body=self._build_json_payload(
                 {"reply_text": reply_text},
                 session_key=session_key,
+                operator_id=operator_id,
             ),
         )
 
-    async def send(self, *, session_key: str | None = None):
+    async def send(
+        self,
+        *,
+        session_key: str | None = None,
+        operator_id: str | None = None,
+    ):
         return await self.request(
             "POST",
             "/api/v1/im/wecom/local-worker/semi-auto/send",
-            body=self._build_json_payload(session_key=session_key),
+            body=self._build_json_payload(
+                session_key=session_key,
+                operator_id=operator_id,
+            ),
         )
 
-    async def discard(self, *, session_key: str | None = None):
+    async def discard(
+        self,
+        *,
+        session_key: str | None = None,
+        operator_id: str | None = None,
+    ):
         return await self.request(
             "POST",
             "/api/v1/im/wecom/local-worker/semi-auto/discard",
-            body=self._build_json_payload(session_key=session_key),
+            body=self._build_json_payload(
+                session_key=session_key,
+                operator_id=operator_id,
+            ),
         )

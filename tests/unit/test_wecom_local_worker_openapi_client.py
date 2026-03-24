@@ -64,9 +64,11 @@ class LocalWorkerSemiAutoOpenAPIClientTests(unittest.IsolatedAsyncioTestCase):
 
         state_data = await client.get_state()
         pickup_data = await client.pickup("2", operator_instruction="请简短")
+        send_data = await client.send(operator_id="alice")
 
         self.assertEqual(state_data["state"]["session_key"], "session-001")
         self.assertEqual(pickup_data["state"]["pending_draft"]["reply_text"], "draft")
+        self.assertEqual(send_data["state"]["pending_draft"]["reply_text"], "draft")
         self.assertEqual(calls[0]["method"], "GET")
         self.assertEqual(
             calls[0]["url"],
@@ -80,6 +82,8 @@ class LocalWorkerSemiAutoOpenAPIClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls[1]["json"]["target"], "2")
         self.assertEqual(calls[1]["json"]["session_key"], "session-001")
         self.assertEqual(calls[1]["json"]["operator_instruction"], "请简短")
+        self.assertEqual(calls[2]["json"]["session_key"], "session-001")
+        self.assertEqual(calls[2]["json"]["operator_id"], "alice")
 
     async def test_client_raises_on_openapi_error_payload(self) -> None:
         module = load_client_module()
