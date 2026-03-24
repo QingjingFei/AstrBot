@@ -121,6 +121,12 @@ class AstrBotDashboard:
             core_lifecycle,
             self.chat_route,
         )
+        self.open_api_wecom_local_worker_route = (
+            OpenApiWecomLocalWorkerSemiAutoRoute(
+                self.context,
+                core_lifecycle,
+            )
+        )
         self.chatui_project_route = ChatUIProjectRoute(self.context, db)
         self.tools_root = ToolsRoute(self.context, core_lifecycle)
         self.subagent_route = SubAgentRoute(self.context, core_lifecycle)
@@ -252,6 +258,16 @@ class AstrBotDashboard:
             "/api/v1/configs": "config",
             "/api/v1/file": "file",
             "/api/v1/im/message": "im",
+            "/api/v1/im/wecom/local-worker/semi-auto/state": "im",
+            "/api/v1/im/wecom/local-worker/semi-auto/health": "im",
+            "/api/v1/im/wecom/local-worker/semi-auto/inbox": "im",
+            "/api/v1/im/wecom/local-worker/semi-auto/peek": "im",
+            "/api/v1/im/wecom/local-worker/semi-auto/capture": "im",
+            "/api/v1/im/wecom/local-worker/semi-auto/pickup": "im",
+            "/api/v1/im/wecom/local-worker/semi-auto/draft": "im",
+            "/api/v1/im/wecom/local-worker/semi-auto/edit": "im",
+            "/api/v1/im/wecom/local-worker/semi-auto/send": "im",
+            "/api/v1/im/wecom/local-worker/semi-auto/discard": "im",
             "/api/v1/im/bots": "im",
         }
         return scope_map.get(path)
