@@ -1,3 +1,15 @@
+from .aiworker_umo_bridge import (
+    AiworkerConversationSyncResult,
+    AiworkerUMOBridge,
+    build_aiworker_title,
+    build_aiworker_umo,
+    build_openai_history,
+)
+from .aiworker_native_draft import (
+    AiworkerPersonaSummary,
+    NativeAiworkerDraftGenerator,
+    build_aiworker_user_prompt,
+)
 from .client import LocalWorkerClient, LocalWorkerRequestError
 from .drafting import generate_reply_draft, normalize_draft_text
 from .openapi_client import (
@@ -24,6 +36,9 @@ from .text_formatter import (
 )
 
 __all__ = [
+    "AiworkerConversationSyncResult",
+    "AiworkerPersonaSummary",
+    "AiworkerUMOBridge",
     "CaptureSession",
     "CaptureSessionCache",
     "LocalWorkerClient",
@@ -31,12 +46,17 @@ __all__ = [
     "LocalWorkerRequestError",
     "LocalWorkerSemiAutoSessionService",
     "LocalWorkerSemiAutoOpenAPIClient",
+    "NativeAiworkerDraftGenerator",
     "PendingDraft",
     "SemiAutoSessionError",
+    "build_aiworker_title",
+    "build_aiworker_umo",
+    "build_aiworker_user_prompt",
     "build_capture_session",
     "build_local_worker_configuration_error_result",
     "build_local_worker_request_error_result",
     "build_local_worker_text_result",
+    "build_openai_history",
     "format_capture_result",
     "format_health_result",
     "format_reply_result",

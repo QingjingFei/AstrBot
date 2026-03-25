@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import importlib
+import json
+import tempfile
 import unittest
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from quart import Quart, g, request
 
 from astrbot.core.platform.sources.wecom.local_worker import (
     LocalWorkerSemiAutoSessionService,
+    build_capture_session,
 )
 from astrbot.dashboard.routes.route import RouteContext
 
@@ -41,6 +46,70 @@ class FakeProvider:
             type="openai",
             model="gpt-4.1",
         )
+
+
+@dataclass
+class FakeConversation:
+    cid: str
+    history: str
+    title: str
+    persona_id: str | None = None
+
+
+class FakeConversationManager:
+    def __init__(self) -> None:
+        self.curr_ids: dict[str, str] = {}
+        self.conversations: dict[str, FakeConversation] = {}
+
+    async def get_curr_conversation_id(self, unified_msg_origin: str):
+        return self.curr_ids.get(unified_msg_origin)
+
+    async def new_conversation(
+        self,
+        unified_msg_origin: str,
+        platform_id: str | None = None,
+        content: list[dict] | None = None,
+        title: str | None = None,
+        persona_id: str | None = None,
+    ) -> str:
+        del platform_id
+        cid = f"cid-{len(self.curr_ids) + 1}"
+        self.curr_ids[unified_msg_origin] = cid
+        self.conversations[cid] = FakeConversation(
+            cid=cid,
+            history=json.dumps(content or []),
+            title=title or "",
+            persona_id=persona_id,
+        )
+        return cid
+
+    async def get_conversation(
+        self,
+        unified_msg_origin: str,
+        conversation_id: str,
+        create_if_not_exists: bool = False,
+    ):
+        del unified_msg_origin, create_if_not_exists
+        return self.conversations.get(conversation_id)
+
+    async def update_conversation(
+        self,
+        unified_msg_origin: str,
+        conversation_id: str | None = None,
+        history: list[dict] | None = None,
+        title: str | None = None,
+        persona_id: str | None = None,
+        token_usage: int | None = None,
+    ) -> None:
+        del unified_msg_origin, token_usage
+        assert conversation_id is not None
+        conversation = self.conversations[conversation_id]
+        if history is not None:
+            conversation.history = json.dumps(history)
+        if title is not None:
+            conversation.title = title
+        if persona_id is not None:
+            conversation.persona_id = persona_id
 
 
 class FakeClient:
@@ -105,18 +174,30 @@ async def fake_draft_generator(payload, *, provider, operator_instruction=""):
     return f"给 {payload.get('conversationId') or '-'} 的草稿{suffix}"
 
 
-def build_test_app(*, route_cls, service, provider_manager) -> Quart:
+def build_test_app(
+    *,
+    route_cls,
+    service,
+    provider_manager,
+    star_context=None,
+    conversation_manager=None,
+) -> Quart:
     app = Quart(__name__)
 
     @app.before_request
     async def inject_user():
         g.username = request.headers.get("X-Test-User", "dashboard-admin")
 
-    route_cls(
+    route = route_cls(
         RouteContext(config={}, app=app),
-        SimpleNamespace(provider_manager=provider_manager),
+        SimpleNamespace(
+            provider_manager=provider_manager,
+            star_context=star_context,
+            conversation_manager=conversation_manager,
+        ),
         service=service,
     )
+    app.route_under_test = route
     return app
 
 
@@ -162,6 +243,9 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
                 "last_updated_at": None,
                 "expires_at": None,
                 "restored_from_disk": False,
+                "expired": False,
+                "expired_at": None,
+                "conversation_id": None,
             },
         )
         self.assertEqual(state_data["data"]["state"]["inbox"], [])
@@ -187,6 +271,19 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(module)
         assert module is not None
 
+        class FakeStarContext:
+            def get_using_provider(self, umo=None):
+                del umo
+                return FakeProvider()
+
+            def get_config(self, umo=None):
+                del umo
+                return {
+                    "provider_settings": {
+                        "default_personality": "sales-default",
+                    }
+                }
+
         worker_client = FakeClient()
         service = LocalWorkerSemiAutoSessionService(
             client=worker_client,
@@ -196,6 +293,7 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
             route_cls=module.WecomLocalWorkerSemiAutoRoute,
             service=service,
             provider_manager=FakeProviderManager(provider=FakeProvider()),
+            star_context=FakeStarContext(),
         )
         test_client = app.test_client()
 
@@ -211,6 +309,18 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             pickup_data["data"]["state"]["pending_draft"]["reply_text"],
             "给 客户A 的草稿 (请简短)",
+        )
+        self.assertEqual(
+            pickup_data["data"]["state"]["umo"],
+            "wecom_aiworker:FriendMessage:客户A",
+        )
+        self.assertEqual(
+            pickup_data["data"]["state"]["persona_id"],
+            "sales-default",
+        )
+        self.assertEqual(
+            pickup_data["data"]["state"]["persona_source"],
+            "default",
         )
 
         edit_res = await test_client.post(
@@ -247,6 +357,149 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
                     "expected_context_token": "ctx-123",
                 }
             ],
+        )
+
+    async def test_state_route_keeps_expired_durability_metadata_for_recovery(
+        self,
+    ) -> None:
+        module = load_route_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        worker_client = FakeClient()
+        now_holder = {
+            "value": datetime(2026, 3, 24, 1, 0, tzinfo=timezone.utc)
+        }
+
+        def fake_now():
+            return now_holder["value"]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            persistence_path = f"{temp_dir}/semi-auto-state.json"
+            service = LocalWorkerSemiAutoSessionService(
+                client=worker_client,
+                draft_generator=fake_draft_generator,
+                persistence_path=persistence_path,
+                state_ttl_seconds=60,
+                now_factory=fake_now,
+            )
+            await service.pickup(
+                "dashboard:wecom-local-worker:dashboard-admin",
+                "客户A",
+                provider=object(),
+                operator_id="dashboard-admin",
+            )
+            now_holder["value"] = now_holder["value"] + timedelta(seconds=61)
+
+            app = build_test_app(
+                route_cls=module.WecomLocalWorkerSemiAutoRoute,
+                service=service,
+                provider_manager=FakeProviderManager(provider=FakeProvider()),
+            )
+            test_client = app.test_client()
+
+            state_res = await test_client.get("/api/wecom/local-worker/semi-auto/state")
+            state_data = await state_res.get_json()
+            durability = state_data["data"]["state"]["durability"]
+
+            self.assertIsNone(state_data["data"]["state"]["capture"])
+            self.assertIsNone(state_data["data"]["state"]["pending_draft"])
+            self.assertTrue(durability["expired"])
+            self.assertEqual(durability["conversation_id"], "客户A")
+            self.assertEqual(durability["ttl_seconds"], 60)
+            self.assertIsNotNone(durability["expired_at"])
+
+    async def test_state_route_surfaces_conversation_level_persona_source(
+        self,
+    ) -> None:
+        module = load_route_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        class FakePersonaManager:
+            async def resolve_selected_persona(
+                self,
+                *,
+                umo,
+                conversation_persona_id,
+                platform_name,
+                provider_settings=None,
+            ):
+                del umo, platform_name
+                persona_id = conversation_persona_id or (
+                    (provider_settings or {}).get("default_personality")
+                )
+                return (
+                    persona_id,
+                    {"prompt": "persona prompt"} if persona_id else None,
+                    None,
+                    False,
+                )
+
+        class FakeStarContext:
+            persona_manager = FakePersonaManager()
+
+            def get_using_provider(self, umo=None):
+                del umo
+                return FakeProvider()
+
+            def get_config(self, umo=None):
+                del umo
+                return {
+                    "provider_settings": {
+                        "default_personality": "sales-default",
+                    }
+                }
+
+        worker_client = FakeClient()
+        service = LocalWorkerSemiAutoSessionService(
+            client=worker_client,
+            draft_generator=fake_draft_generator,
+        )
+        session_key = "dashboard:wecom-local-worker:dashboard-admin"
+        service.capture_payload_cache[session_key] = {
+            "requestId": "req-capture",
+            "conversationId": "conv-777",
+            "name": "VIP 客户",
+        }
+        service.capture_cache.store(
+            session_key,
+            build_capture_session(
+                {
+                    "conversationId": "conv-777",
+                    "contextToken": "ctx-777",
+                    "capturedAt": "2026-03-23T00:00:00.000Z",
+                }
+            ),
+        )
+
+        conversation_manager = FakeConversationManager()
+        conversation_manager.curr_ids["wecom_aiworker:FriendMessage:conv-777"] = "cid-1"
+        conversation_manager.conversations["cid-1"] = FakeConversation(
+            cid="cid-1",
+            history="[]",
+            title="VIP 客户",
+            persona_id="vip-persona",
+        )
+
+        app = build_test_app(
+            route_cls=module.WecomLocalWorkerSemiAutoRoute,
+            service=service,
+            provider_manager=FakeProviderManager(provider=FakeProvider()),
+            star_context=FakeStarContext(),
+            conversation_manager=conversation_manager,
+        )
+        test_client = app.test_client()
+
+        state_res = await test_client.get("/api/wecom/local-worker/semi-auto/state")
+        state_data = await state_res.get_json()
+
+        self.assertEqual(state_data["status"], "ok")
+        self.assertEqual(state_data["data"]["state"]["umo"], "wecom_aiworker:FriendMessage:conv-777")
+        self.assertEqual(state_data["data"]["state"]["persona_id"], "vip-persona")
+        self.assertEqual(
+            state_data["data"]["state"]["persona_source"],
+            "conversation",
         )
 
     async def test_draft_route_returns_error_when_no_provider_is_available(
@@ -289,6 +542,125 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             draft_data["data"]["error"]["code"],
             "provider_unavailable",
+        )
+
+    async def test_pickup_uses_umo_aware_provider_when_global_provider_is_missing(
+        self,
+    ) -> None:
+        module = load_route_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        class NativeOnlyProvider:
+            def __init__(self) -> None:
+                self.calls = []
+
+            def meta(self):
+                return SimpleNamespace(
+                    id="umo-only-provider",
+                    type="openai",
+                    model="gpt-4.1-mini",
+                )
+
+            async def text_chat(
+                self,
+                prompt=None,
+                session_id=None,
+                image_urls=None,
+                func_tool=None,
+                contexts=None,
+                system_prompt=None,
+                tool_calls_result=None,
+                model=None,
+                extra_user_content_parts=None,
+                **kwargs,
+            ):
+                del (
+                    image_urls,
+                    func_tool,
+                    tool_calls_result,
+                    model,
+                    extra_user_content_parts,
+                    kwargs,
+                )
+                self.calls.append(
+                    {
+                        "prompt": prompt,
+                        "session_id": session_id,
+                        "contexts": contexts,
+                        "system_prompt": system_prompt,
+                    }
+                )
+                return SimpleNamespace(completion_text="请先确认预算和上线时间。")
+
+        class FakePersonaManager:
+            async def resolve_selected_persona(
+                self,
+                *,
+                umo,
+                conversation_persona_id,
+                platform_name,
+                provider_settings=None,
+            ):
+                del umo, conversation_persona_id, platform_name, provider_settings
+                return ("sales-default", {"prompt": "你是售前顾问。"}, None, False)
+
+        provider = NativeOnlyProvider()
+
+        class FakeStarContext:
+            persona_manager = FakePersonaManager()
+            kb_manager = object()
+
+            def get_using_provider(self, umo=None):
+                if umo == "wecom_aiworker:FriendMessage:客户A":
+                    return provider
+                return None
+
+            def get_config(self, umo=None):
+                del umo
+                return {
+                    "provider_settings": {
+                        "default_personality": "sales-default",
+                    },
+                    "kb_names": [],
+                }
+
+        worker_client = FakeClient()
+        app = build_test_app(
+            route_cls=module.WecomLocalWorkerSemiAutoRoute,
+            service=None,
+            provider_manager=FakeProviderManager(provider=None),
+            star_context=FakeStarContext(),
+            conversation_manager=FakeConversationManager(),
+        )
+        route = app.route_under_test
+        route.service._client = worker_client
+        route.service._client_factory = lambda: worker_client
+        test_client = app.test_client()
+
+        pickup_res = await test_client.post(
+            "/api/wecom/local-worker/semi-auto/pickup",
+            json={"target": "客户A"},
+        )
+        pickup_data = await pickup_res.get_json()
+
+        self.assertEqual(pickup_data["status"], "ok")
+        self.assertEqual(
+            pickup_data["data"]["state"]["provider"],
+            {
+                "id": "umo-only-provider",
+                "type": "openai",
+                "model": "gpt-4.1-mini",
+            },
+        )
+        self.assertEqual(
+            pickup_data["data"]["state"]["pending_draft"]["reply_text"],
+            "请先确认预算和上线时间。",
+        )
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(
+            provider.calls[0]["session_id"],
+            "wecom_aiworker:FriendMessage:客户A",
         )
 
     async def test_validation_errors_include_structured_error_payload(self) -> None:

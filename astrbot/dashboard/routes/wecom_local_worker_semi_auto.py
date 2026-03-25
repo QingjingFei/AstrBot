@@ -4,12 +4,16 @@ from typing import Any
 
 from quart import g, request
 
+from astrbot.core import sp
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.platform.sources.wecom.local_worker import (
+    AiworkerUMOBridge,
     LocalWorkerRequestError,
     LocalWorkerSemiAutoSessionService,
+    NativeAiworkerDraftGenerator,
     PendingDraft,
     SemiAutoSessionError,
+    build_aiworker_umo,
     generate_reply_draft,
     get_default_semi_auto_persistence_path,
 )
@@ -28,8 +32,29 @@ class WecomLocalWorkerSemiAutoRoute(Route):
     ) -> None:
         super().__init__(context)
         self.core_lifecycle = core_lifecycle
+        star_context = getattr(self.core_lifecycle, "star_context", None)
+        conversation_manager = getattr(self.core_lifecycle, "conversation_manager", None)
+        self.aiworker_bridge = (
+            AiworkerUMOBridge(conversation_manager=conversation_manager)
+            if conversation_manager is not None
+            else None
+        )
+        self.native_draft_generator = (
+            NativeAiworkerDraftGenerator(
+                plugin_context=star_context,
+                conversation_manager=conversation_manager,
+            )
+            if star_context is not None and conversation_manager is not None
+            else None
+        )
         self.service = service or LocalWorkerSemiAutoSessionService(
-            draft_generator=generate_reply_draft,
+            draft_generator=(
+                self.native_draft_generator
+                if self.native_draft_generator is not None
+                else generate_reply_draft
+            ),
+            capture_syncer=self._sync_capture_into_aiworker_umo,
+            allow_missing_provider=self.native_draft_generator is not None,
             persistence_path=get_default_semi_auto_persistence_path(),
         )
         self.routes = {
@@ -80,6 +105,15 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             "model": getattr(meta, "model", None),
         }
 
+    async def _sync_capture_into_aiworker_umo(
+        self,
+        payload: dict[str, Any],
+        client: Any,
+    ) -> None:
+        if self.aiworker_bridge is None:
+            return
+        await self.aiworker_bridge.sync_capture_payload(payload, client=client)
+
     def _resolve_session_key(self, payload: dict[str, Any] | None = None) -> str:
         raw_payload = payload or {}
         raw_key = raw_payload.get("session_key")
@@ -122,6 +156,9 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 )
             return provider, None
 
+        if self.native_draft_generator is not None:
+            return None, None
+
         provider = provider_manager.get_using_provider(ProviderType.CHAT_COMPLETION)
         if provider is None:
             return (
@@ -137,13 +174,24 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             )
         return provider, None
 
-    def _build_state(self, session_key: str) -> dict[str, Any]:
+    async def _build_state(self, session_key: str) -> dict[str, Any]:
         self.service.cleanup_expired_state(session_key)
         capture_session = self.service.capture_cache.get(session_key)
         capture_payload = self.service.capture_payload_cache.get(session_key)
         pending_draft = self.service.pending_draft_cache.get(session_key)
-        provider = self.core_lifecycle.provider_manager.get_using_provider(
-            ProviderType.CHAT_COMPLETION
+        conversation_id, display_name = self._resolve_aiworker_conversation(
+            capture_payload=capture_payload,
+            pending_draft=pending_draft,
+        )
+        umo = self._resolve_aiworker_umo(
+            capture_payload=capture_payload,
+            pending_draft=pending_draft,
+        )
+        provider = self._resolve_state_provider(umo)
+        persona_state = await self._resolve_state_persona(
+            umo=umo,
+            conversation_id=conversation_id,
+            display_name=display_name,
         )
         return {
             "session_key": session_key,
@@ -156,10 +204,110 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             "capture_payload": capture_payload,
             "pending_draft": self._serialize_pending_draft(pending_draft),
             "provider": self._serialize_provider(provider),
+            "umo": umo,
+            "persona_id": persona_state["persona_id"],
+            "persona_source": persona_state["persona_source"],
             "ownership": self.service.get_ownership(session_key),
             "audit_trail": self.service.get_audit_trail(session_key),
             "durability": self.service.get_durability(session_key),
         }
+
+    @staticmethod
+    def _resolve_aiworker_conversation(
+        *,
+        capture_payload: dict[str, Any] | None,
+        pending_draft: PendingDraft | None,
+    ) -> tuple[str | None, str | None]:
+        conversation_id = None
+        display_name = None
+        if capture_payload is not None:
+            raw_capture_conversation_id = capture_payload.get("conversationId")
+            if raw_capture_conversation_id is not None:
+                conversation_id = str(raw_capture_conversation_id).strip()
+            raw_display_name = capture_payload.get("name")
+            if raw_display_name is not None:
+                display_name = str(raw_display_name).strip() or None
+        if not conversation_id and pending_draft is not None:
+            conversation_id = pending_draft.conversation_id.strip()
+        return conversation_id or None, display_name
+
+    @staticmethod
+    def _resolve_aiworker_umo(
+        *,
+        capture_payload: dict[str, Any] | None,
+        pending_draft: PendingDraft | None,
+    ) -> str | None:
+        conversation_id, _display_name = (
+            WecomLocalWorkerSemiAutoRoute._resolve_aiworker_conversation(
+                capture_payload=capture_payload,
+                pending_draft=pending_draft,
+            )
+        )
+        if not conversation_id:
+            return None
+        try:
+            return build_aiworker_umo(conversation_id)
+        except ValueError:
+            return None
+
+    def _resolve_state_provider(self, umo: str | None) -> Any | None:
+        star_context = getattr(self.core_lifecycle, "star_context", None)
+        if umo and star_context is not None:
+            try:
+                provider = star_context.get_using_provider(umo=umo)
+            except Exception:
+                provider = None
+            if provider is not None:
+                return provider
+        return self.core_lifecycle.provider_manager.get_using_provider(
+            ProviderType.CHAT_COMPLETION
+        )
+
+    async def _resolve_state_persona(
+        self,
+        *,
+        umo: str | None,
+        conversation_id: str | None,
+        display_name: str | None,
+    ) -> dict[str, str | None]:
+        if self.native_draft_generator is not None and conversation_id:
+            try:
+                summary = await self.native_draft_generator.resolve_persona_summary(
+                    conversation_id=conversation_id,
+                    display_name=display_name,
+                )
+            except Exception:
+                pass
+            else:
+                persona_id = summary.persona_id
+                if persona_id == "[%None]":
+                    persona_id = None
+                return {
+                    "persona_id": str(persona_id) if persona_id else None,
+                    "persona_source": summary.persona_source,
+                }
+        if not umo:
+            return {"persona_id": None, "persona_source": None}
+        session_service_config = (
+            sp.get("session_service_config", {}, scope="umo", scope_id=umo) or {}
+        )
+        override_persona_id = session_service_config.get("persona_id")
+        if override_persona_id:
+            return {
+                "persona_id": str(override_persona_id),
+                "persona_source": "session_override",
+            }
+        star_context = getattr(self.core_lifecycle, "star_context", None)
+        if star_context is None:
+            return {"persona_id": None, "persona_source": None}
+        provider_settings = star_context.get_config(umo=umo).get("provider_settings", {})
+        default_persona_id = provider_settings.get("default_personality")
+        if default_persona_id:
+            return {
+                "persona_id": str(default_persona_id),
+                "persona_source": "default",
+            }
+        return {"persona_id": None, "persona_source": None}
 
     @staticmethod
     def _ok(
@@ -187,7 +335,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             error["details"] = details
         return error
 
-    def _error(
+    async def _error(
         self,
         message: str,
         *,
@@ -202,17 +350,17 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             "error": self._build_error_details(code=code, details=details),
         }
         if session_key is not None:
-            resp.data["state"] = self._build_state(session_key)
+            resp.data["state"] = await self._build_state(session_key)
         return resp.__dict__
 
-    def _request_error(
+    async def _request_error(
         self,
         *,
         action: str,
         session_key: str,
         error: LocalWorkerRequestError,
     ) -> dict[str, Any]:
-        return self._error(
+        return await self._error(
             f"Local worker request failed: {error.reason}",
             action=action,
             code="local_worker_request_failed",
@@ -225,14 +373,14 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             },
         )
 
-    def _session_error(
+    async def _session_error(
         self,
         *,
         action: str,
         session_key: str,
         error: SemiAutoSessionError,
     ) -> dict[str, Any]:
-        return self._error(
+        return await self._error(
             str(error),
             action=action,
             code=error.code,
@@ -242,7 +390,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
 
     async def get_state(self):
         session_key = self._resolve_session_key()
-        return self._ok(action="state", state=self._build_state(session_key))
+        return self._ok(action="state", state=await self._build_state(session_key))
 
     async def health(self):
         session_key = self._resolve_session_key(
@@ -251,21 +399,21 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         try:
             payload = await self.service.health()
         except ValueError as error:
-            return self._error(
+            return await self._error(
                 str(error),
                 action="health",
                 code="invalid_request",
                 session_key=session_key,
             )
         except LocalWorkerRequestError as error:
-            return self._request_error(
+            return await self._request_error(
                 action="health",
                 session_key=session_key,
                 error=error,
             )
         return self._ok(
             action="health",
-            state=self._build_state(session_key),
+            state=await self._build_state(session_key),
             worker=payload,
         )
 
@@ -276,21 +424,21 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         try:
             worker_payload = await self.service.load_inbox(session_key, limit=limit)
         except ValueError as error:
-            return self._error(
+            return await self._error(
                 str(error),
                 action="inbox",
                 code="invalid_request",
                 session_key=session_key,
             )
         except LocalWorkerRequestError as error:
-            return self._request_error(
+            return await self._request_error(
                 action="inbox",
                 session_key=session_key,
                 error=error,
             )
         return self._ok(
             action="inbox",
-            state=self._build_state(session_key),
+            state=await self._build_state(session_key),
             worker=worker_payload,
         )
 
@@ -301,7 +449,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             payload.get("target") or payload.get("conversation_id") or ""
         ).strip()
         if not target:
-            return self._error(
+            return await self._error(
                 "Missing key: target",
                 action="peek",
                 code="missing_key",
@@ -311,21 +459,21 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         try:
             worker_payload = await self.service.peek(session_key, target)
         except ValueError as error:
-            return self._error(
+            return await self._error(
                 str(error),
                 action="peek",
                 code="invalid_request",
                 session_key=session_key,
             )
         except LocalWorkerRequestError as error:
-            return self._request_error(
+            return await self._request_error(
                 action="peek",
                 session_key=session_key,
                 error=error,
             )
         return self._ok(
             action="peek",
-            state=self._build_state(session_key),
+            state=await self._build_state(session_key),
             worker=worker_payload,
             extra={"preview": self._build_peek_preview(worker_payload)},
         )
@@ -336,7 +484,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         operator_id = self._resolve_operator_id(payload)
         conversation_id = str(payload.get("conversation_id") or "").strip()
         if not conversation_id:
-            return self._error(
+            return await self._error(
                 "Missing key: conversation_id",
                 action="capture",
                 code="missing_key",
@@ -350,27 +498,27 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 operator_id=operator_id,
             )
         except ValueError as error:
-            return self._error(
+            return await self._error(
                 str(error),
                 action="capture",
                 code="invalid_request",
                 session_key=session_key,
             )
         except LocalWorkerRequestError as error:
-            return self._request_error(
+            return await self._request_error(
                 action="capture",
                 session_key=session_key,
                 error=error,
             )
         except SemiAutoSessionError as error:
-            return self._session_error(
+            return await self._session_error(
                 action="capture",
                 session_key=session_key,
                 error=error,
             )
         return self._ok(
             action="capture",
-            state=self._build_state(session_key),
+            state=await self._build_state(session_key),
             worker=worker_payload,
         )
 
@@ -382,7 +530,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
             payload.get("target") or payload.get("conversation_id") or ""
         ).strip()
         if not target:
-            return self._error(
+            return await self._error(
                 "Missing key: target",
                 action="pickup",
                 code="missing_key",
@@ -392,7 +540,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
 
         provider, provider_error = await self._resolve_provider(payload)
         if provider_error:
-            return self._error(
+            return await self._error(
                 provider_error["message"],
                 action="pickup",
                 code=provider_error["code"],
@@ -409,26 +557,26 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 operator_instruction=str(payload.get("operator_instruction") or ""),
             )
         except ValueError as error:
-            return self._error(
+            return await self._error(
                 str(error),
                 action="pickup",
                 code="invalid_request",
                 session_key=session_key,
             )
         except LocalWorkerRequestError as error:
-            return self._request_error(
+            return await self._request_error(
                 action="pickup",
                 session_key=session_key,
                 error=error,
             )
         except SemiAutoSessionError as error:
-            return self._session_error(
+            return await self._session_error(
                 action="pickup",
                 session_key=session_key,
                 error=error,
             )
         except Exception as error:
-            return self._error(
+            return await self._error(
                 f"Local worker semi-auto draft 生成失败。\n- error: {error}",
                 action="pickup",
                 code="draft_generation_failed",
@@ -438,7 +586,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
 
         return self._ok(
             action="pickup",
-            state=self._build_state(session_key),
+            state=await self._build_state(session_key),
             extra={"pending_draft": self._serialize_pending_draft(pending_draft)},
         )
 
@@ -448,7 +596,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         operator_id = self._resolve_operator_id(payload)
         provider, provider_error = await self._resolve_provider(payload)
         if provider_error:
-            return self._error(
+            return await self._error(
                 provider_error["message"],
                 action="draft",
                 code=provider_error["code"],
@@ -464,13 +612,13 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 operator_instruction=str(payload.get("operator_instruction") or ""),
             )
         except SemiAutoSessionError as error:
-            return self._session_error(
+            return await self._session_error(
                 action="draft",
                 session_key=session_key,
                 error=error,
             )
         except Exception as error:
-            return self._error(
+            return await self._error(
                 f"Local worker semi-auto draft 生成失败。\n- error: {error}",
                 action="draft",
                 code="draft_generation_failed",
@@ -480,7 +628,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
 
         return self._ok(
             action="draft",
-            state=self._build_state(session_key),
+            state=await self._build_state(session_key),
             extra={"pending_draft": self._serialize_pending_draft(pending_draft)},
         )
 
@@ -490,7 +638,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
         operator_id = self._resolve_operator_id(payload)
         reply_text = str(payload.get("reply_text") or "").strip()
         if not reply_text:
-            return self._error(
+            return await self._error(
                 "Missing key: reply_text",
                 action="edit",
                 code="missing_key",
@@ -505,7 +653,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 operator_id=operator_id,
             )
         except SemiAutoSessionError as error:
-            return self._session_error(
+            return await self._session_error(
                 action="edit",
                 session_key=session_key,
                 error=error,
@@ -513,7 +661,7 @@ class WecomLocalWorkerSemiAutoRoute(Route):
 
         return self._ok(
             action="edit",
-            state=self._build_state(session_key),
+            state=await self._build_state(session_key),
             extra={"pending_draft": self._serialize_pending_draft(pending_draft)},
         )
 
@@ -527,27 +675,27 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 operator_id=operator_id,
             )
         except ValueError as error:
-            return self._error(
+            return await self._error(
                 str(error),
                 action="send",
                 code="invalid_request",
                 session_key=session_key,
             )
         except LocalWorkerRequestError as error:
-            return self._request_error(
+            return await self._request_error(
                 action="send",
                 session_key=session_key,
                 error=error,
             )
         except SemiAutoSessionError as error:
-            return self._session_error(
+            return await self._session_error(
                 action="send",
                 session_key=session_key,
                 error=error,
             )
         return self._ok(
             action="send",
-            state=self._build_state(session_key),
+            state=await self._build_state(session_key),
             worker=worker_payload,
         )
 
@@ -561,13 +709,13 @@ class WecomLocalWorkerSemiAutoRoute(Route):
                 operator_id=operator_id,
             )
         except SemiAutoSessionError as error:
-            return self._session_error(
+            return await self._session_error(
                 action="discard",
                 session_key=session_key,
                 error=error,
             )
         return self._ok(
             action="discard",
-            state=self._build_state(session_key),
+            state=await self._build_state(session_key),
             extra={"discarded_draft": self._serialize_pending_draft(discarded)},
         )

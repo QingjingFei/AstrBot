@@ -16,6 +16,7 @@ from .client import LocalWorkerClient
 from .session_cache import CaptureSession, CaptureSessionCache, build_capture_session
 
 DraftGenerator = Callable[..., Awaitable[str]]
+CaptureSyncer = Callable[[dict[str, Any], Any], Awaitable[Any]]
 _SESSION_LOCK_PREFIX = "wecom-local-worker-semi-auto"
 _MAX_AUDIT_TRAIL_ENTRIES = 20
 _STATE_FILE_NAME = "semi_auto_sessions.json"
@@ -173,6 +174,7 @@ class SessionDurability:
 class SessionExpiry:
     expired_at: str
     ttl_seconds: int
+    last_updated_at: str | None = None
     conversation_id: str | None = None
     had_capture_state: bool = False
     had_pending_draft: bool = False
@@ -186,6 +188,18 @@ class SessionExpiry:
         if self.conversation_id:
             details["conversation_id"] = self.conversation_id
         return details
+
+    def to_durability_dict(self, *, enabled: bool) -> dict[str, Any]:
+        return {
+            "enabled": enabled,
+            "ttl_seconds": self.ttl_seconds,
+            "last_updated_at": self.last_updated_at,
+            "expires_at": self.expired_at,
+            "restored_from_disk": False,
+            "expired": True,
+            "expired_at": self.expired_at,
+            "conversation_id": self.conversation_id,
+        }
 
 
 class SemiAutoSessionError(Exception):
@@ -208,6 +222,8 @@ class LocalWorkerSemiAutoSessionService:
         client=None,
         client_factory=None,
         draft_generator: DraftGenerator,
+        capture_syncer: CaptureSyncer | None = None,
+        allow_missing_provider: bool = False,
         persistence_path: str | None = None,
         state_ttl_seconds: int = _DEFAULT_STATE_TTL_SECONDS,
         now_factory: Callable[[], datetime] | None = None,
@@ -215,6 +231,8 @@ class LocalWorkerSemiAutoSessionService:
         self._client = client
         self._client_factory = client_factory or LocalWorkerClient
         self._draft_generator = draft_generator
+        self._capture_syncer = capture_syncer
+        self._allow_missing_provider = bool(allow_missing_provider)
         self._persistence_path = persistence_path
         self._state_ttl_seconds = max(1, int(state_ttl_seconds))
         self._now_factory = now_factory or _utc_now
@@ -283,12 +301,21 @@ class LocalWorkerSemiAutoSessionService:
         self.audit_trail_cache.pop(session_key, None)
         self.durability_cache.pop(session_key, None)
 
-    def _build_session_expiry(
+    def _compute_expired_at(self, last_updated_at: str | None) -> str:
+        parsed_last_updated_at = _parse_utc_datetime(last_updated_at)
+        if parsed_last_updated_at is None:
+            return self._now_iso()
+        return _utc_now_iso(
+            parsed_last_updated_at + timedelta(seconds=self._state_ttl_seconds)
+        )
+
+    def _build_session_expiry_from_components(
         self,
-        session_key: str,
+        *,
+        last_updated_at: str | None,
+        pending_draft: PendingDraft | None,
+        capture_session: CaptureSession | None,
     ) -> SessionExpiry | None:
-        pending_draft = self.pending_draft_cache.get(session_key)
-        capture_session = self.capture_cache.get(session_key)
         if pending_draft is None and capture_session is None:
             return None
 
@@ -299,11 +326,23 @@ class LocalWorkerSemiAutoSessionService:
             conversation_id = capture_session.conversation_id or None
 
         return SessionExpiry(
-            expired_at=self._now_iso(),
+            expired_at=self._compute_expired_at(last_updated_at),
             ttl_seconds=self._state_ttl_seconds,
+            last_updated_at=last_updated_at,
             conversation_id=conversation_id,
             had_capture_state=capture_session is not None,
             had_pending_draft=pending_draft is not None,
+        )
+
+    def _build_session_expiry(
+        self,
+        session_key: str,
+    ) -> SessionExpiry | None:
+        durability = self.durability_cache.get(session_key)
+        return self._build_session_expiry_from_components(
+            last_updated_at=durability.last_updated_at if durability is not None else None,
+            pending_draft=self.pending_draft_cache.get(session_key),
+            capture_session=self.capture_cache.get(session_key),
         )
 
     def _raise_if_session_expired(
@@ -397,6 +436,23 @@ class LocalWorkerSemiAutoSessionService:
                 rewrite_required = True
 
             if self._is_durability_expired(durability):
+                pending_draft = None
+                pending_draft_payload = session_payload.get("pending_draft")
+                if isinstance(pending_draft_payload, dict):
+                    pending_draft = PendingDraft.from_dict(pending_draft_payload)
+
+                capture_session = None
+                capture_payload = session_payload.get("capture")
+                if isinstance(capture_payload, dict):
+                    capture_session = CaptureSession.from_payload(capture_payload)
+
+                expired_session = self._build_session_expiry_from_components(
+                    last_updated_at=durability.last_updated_at,
+                    pending_draft=pending_draft,
+                    capture_session=capture_session,
+                )
+                if expired_session is not None:
+                    self.expired_session_cache[session_key] = expired_session
                 rewrite_required = True
                 continue
 
@@ -515,6 +571,7 @@ class LocalWorkerSemiAutoSessionService:
     def get_durability(self, session_key: str) -> dict[str, Any]:
         self.cleanup_expired_state(session_key)
         durability = self.durability_cache.get(session_key)
+        expired_session = self.expired_session_cache.get(session_key)
         expires_at = None
         last_updated_at = None
         restored_from_disk = False
@@ -528,6 +585,21 @@ class LocalWorkerSemiAutoSessionService:
                     parsed_last_updated_at
                     + timedelta(seconds=self._state_ttl_seconds)
                 )
+            return {
+                "enabled": bool(self._persistence_path),
+                "ttl_seconds": self._state_ttl_seconds,
+                "last_updated_at": last_updated_at,
+                "expires_at": expires_at,
+                "restored_from_disk": restored_from_disk,
+                "expired": False,
+                "expired_at": None,
+                "conversation_id": None,
+            }
+
+        if expired_session is not None:
+            return expired_session.to_durability_dict(
+                enabled=bool(self._persistence_path)
+            )
 
         return {
             "enabled": bool(self._persistence_path),
@@ -535,6 +607,9 @@ class LocalWorkerSemiAutoSessionService:
             "last_updated_at": last_updated_at,
             "expires_at": expires_at,
             "restored_from_disk": restored_from_disk,
+            "expired": False,
+            "expired_at": None,
+            "conversation_id": None,
         }
 
     def _last_audit_action(self, session_key: str) -> str | None:
@@ -646,6 +721,8 @@ class LocalWorkerSemiAutoSessionService:
 
         client = self._get_client()
         payload = await client.capture_conversation(conversation_id.strip())
+        if self._capture_syncer is not None:
+            await self._capture_syncer(payload, client)
         self.capture_cache.store(session_key, build_capture_session(payload))
         self.capture_payload_cache[session_key] = payload
         self.pending_draft_cache.pop(session_key, None)
@@ -685,7 +762,7 @@ class LocalWorkerSemiAutoSessionService:
             raise SemiAutoSessionError(
                 "当前会话没有缓存的 capture 上下文，请先运行 /wecomdraft capture <conversation-id-or-title>。",
             )
-        if provider is None:
+        if provider is None and not self._allow_missing_provider:
             raise SemiAutoSessionError(
                 "当前会话没有可用的对话模型 provider，请先在 AstrBot 中配置 Chat Completion provider。",
             )
