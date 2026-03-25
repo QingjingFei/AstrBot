@@ -4,6 +4,9 @@ const DEFAULT_DURABILITY = Object.freeze({
   last_updated_at: null,
   expires_at: null,
   restored_from_disk: false,
+  expired: false,
+  expired_at: null,
+  conversation_id: null,
 });
 
 export function normalizeSemiAutoDurability(rawDurability) {
@@ -28,6 +31,18 @@ export function normalizeSemiAutoDurability(rawDurability) {
       typeof rawDurability?.restored_from_disk === 'boolean'
         ? rawDurability.restored_from_disk
         : DEFAULT_DURABILITY.restored_from_disk,
+    expired:
+      typeof rawDurability?.expired === 'boolean'
+        ? rawDurability.expired
+        : DEFAULT_DURABILITY.expired,
+    expired_at:
+      typeof rawDurability?.expired_at === 'string'
+        ? rawDurability.expired_at
+        : DEFAULT_DURABILITY.expired_at,
+    conversation_id:
+      typeof rawDurability?.conversation_id === 'string'
+        ? rawDurability.conversation_id
+        : DEFAULT_DURABILITY.conversation_id,
   };
 }
 
@@ -37,6 +52,11 @@ export function normalizeSemiAutoState(rawState, fallbackSessionKey = '') {
       typeof rawState?.session_key === 'string'
         ? rawState.session_key
         : fallbackSessionKey,
+    umo: typeof rawState?.umo === 'string' ? rawState.umo : '',
+    persona_id:
+      typeof rawState?.persona_id === 'string' ? rawState.persona_id : '',
+    persona_source:
+      typeof rawState?.persona_source === 'string' ? rawState.persona_source : '',
     inbox: Array.isArray(rawState?.inbox) ? rawState.inbox : [],
     capture: rawState?.capture ?? null,
     capture_payload: rawState?.capture_payload ?? null,
@@ -57,9 +77,10 @@ export function resolveSemiAutoDurabilityStatus(
   const hasActiveSession = Boolean(
     state?.capture || state?.pending_draft || state?.ownership,
   );
+  const explicitExpired = durability.expired === true;
   const expiresAtMs =
-    typeof durability.expires_at === 'string'
-      ? Date.parse(durability.expires_at)
+    typeof (durability.expired_at || durability.expires_at) === 'string'
+      ? Date.parse(durability.expired_at || durability.expires_at)
       : Number.NaN;
   const hasExpiry = Number.isFinite(expiresAtMs);
   const timeRemainingMs = hasExpiry
@@ -68,10 +89,10 @@ export function resolveSemiAutoDurabilityStatus(
 
   let status = 'disabled';
   if (durability.enabled) {
-    if (!hasActiveSession) {
-      status = 'idle';
-    } else if (hasExpiry && expiresAtMs <= now) {
+    if (explicitExpired || (hasExpiry && expiresAtMs <= now)) {
       status = 'expired';
+    } else if (!hasActiveSession) {
+      status = 'idle';
     } else if (
       hasExpiry &&
       timeRemainingMs !== null &&

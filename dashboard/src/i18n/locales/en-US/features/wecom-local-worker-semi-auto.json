@@ -24,6 +24,13 @@
     "unclaimed": "Unclaimed",
     "latestAction": "Latest Action",
     "activeConversation": "Active Conversation",
+    "umo": "Native UMO",
+    "persona": "Current Persona",
+    "personaDefault": "Default",
+    "personaOverride": "Session Override",
+    "personaConversation": "Conversation Persona",
+    "sessionManagementHint": "For rare persona overrides on this UMO, use the existing Session Management flow.",
+    "openSessionManagement": "Open Session Management",
     "errorReason": "Worker Reason",
     "restoredState": "Restored from local persistence",
     "expiringSoon": "Expires in {minutes} min"

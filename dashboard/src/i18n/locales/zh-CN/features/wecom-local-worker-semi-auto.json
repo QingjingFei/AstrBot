@@ -24,6 +24,13 @@
     "unclaimed": "未占用",
     "latestAction": "最近动作",
     "activeConversation": "当前会话",
+    "umo": "原生 UMO",
+    "persona": "当前 Persona",
+    "personaDefault": "默认",
+    "personaOverride": "会话覆写",
+    "personaConversation": "会话内人格",
+    "sessionManagementHint": "如需对当前 UMO 做少量 persona 覆写，请走现有会话管理流程。",
+    "openSessionManagement": "打开会话管理",
     "errorReason": "Worker 原因",
     "restoredState": "已从本地持久化恢复",
     "expiringSoon": "{minutes} 分钟内过期"

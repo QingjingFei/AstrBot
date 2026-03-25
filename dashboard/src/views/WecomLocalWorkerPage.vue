@@ -78,6 +78,19 @@ const providerLabel = computed(() =>
   describeSemiAutoProvider(sessionState.value.provider),
 );
 
+const personaSourceLabel = computed(() => {
+  if (sessionState.value.persona_source === 'session_override') {
+    return tm('summary.personaOverride');
+  }
+  if (sessionState.value.persona_source === 'default') {
+    return tm('summary.personaDefault');
+  }
+  if (sessionState.value.persona_source === 'conversation') {
+    return tm('summary.personaConversation');
+  }
+  return '';
+});
+
 const durabilityState = computed(() =>
   resolveSemiAutoDurabilityStatus(sessionState.value),
 );
@@ -202,6 +215,10 @@ const expiredRecoveryTarget = computed(() => {
 
   if (typeof lastActionContext.value?.target === 'string' && lastActionContext.value.target.trim()) {
     return lastActionContext.value.target.trim();
+  }
+
+  if (typeof durabilityState.value?.conversation_id === 'string' && durabilityState.value.conversation_id.trim()) {
+    return durabilityState.value.conversation_id.trim();
   }
 
   return trackedConversationId.value;
@@ -678,6 +695,27 @@ onMounted(() => {
             {{ sessionState.capture.conversationId }}
           </v-chip>
           <v-chip
+            v-if="sessionState.umo"
+            size="small"
+            color="primary"
+            variant="tonal"
+          >
+            {{ tm('summary.umo') }}:
+            {{ sessionState.umo }}
+          </v-chip>
+          <v-chip
+            v-if="sessionState.persona_id"
+            size="small"
+            color="info"
+            variant="tonal"
+          >
+            {{ tm('summary.persona') }}:
+            {{ sessionState.persona_id }}
+            <template v-if="personaSourceLabel">
+              · {{ personaSourceLabel }}
+            </template>
+          </v-chip>
+          <v-chip
             v-if="durabilityState.isRestored"
             size="small"
             color="info"
@@ -693,6 +731,21 @@ onMounted(() => {
           >
             {{ tm('summary.expiringSoon', { minutes: durationMinutesRemaining || '-' }) }}
           </v-chip>
+        </div>
+        <div
+          v-if="sessionState.umo"
+          class="d-flex flex-wrap align-center ga-2 mt-3 text-caption text-medium-emphasis"
+        >
+          <span>{{ tm('summary.sessionManagementHint') }}</span>
+          <v-btn
+            size="small"
+            variant="text"
+            color="primary"
+            prepend-icon="mdi-tune-variant"
+            to="/session-management"
+          >
+            {{ tm('summary.openSessionManagement') }}
+          </v-btn>
         </div>
       </v-card-text>
     </v-card>

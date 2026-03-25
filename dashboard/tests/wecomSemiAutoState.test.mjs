@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 import {
   buildSendConfirmationSummary,
@@ -13,9 +14,17 @@ import {
   resolveConversationTarget,
 } from '../src/utils/wecomSemiAutoState.mjs';
 
+const wecomLocalWorkerPageSource = fs.readFileSync(
+  new URL('../src/views/WecomLocalWorkerPage.vue', import.meta.url),
+  'utf8',
+);
+
 test('normalizeSemiAutoState provides safe defaults for an empty payload', () => {
   assert.deepEqual(normalizeSemiAutoState(undefined), {
     session_key: '',
+    umo: '',
+    persona_id: '',
+    persona_source: '',
     inbox: [],
     capture: null,
     capture_payload: null,
@@ -26,6 +35,9 @@ test('normalizeSemiAutoState provides safe defaults for an empty payload', () =>
       last_updated_at: null,
       expires_at: null,
       restored_from_disk: false,
+      expired: false,
+      expired_at: null,
+      conversation_id: null,
     },
     provider: null,
     ownership: null,
@@ -36,6 +48,9 @@ test('normalizeSemiAutoState provides safe defaults for an empty payload', () =>
 test('normalizeSemiAutoState preserves dashboard state fields', () => {
   const state = {
     session_key: 'dashboard:wecom-local-worker:demo',
+    umo: 'wecom_aiworker:FriendMessage:conv-001',
+    persona_id: 'sales-default',
+    persona_source: 'default',
     inbox: [{ conversationId: 'conv-001', name: '客户A' }],
     capture: { conversationId: 'conv-001', contextToken: 'ctx-001' },
     capture_payload: { conversationId: 'conv-001' },
@@ -46,6 +61,9 @@ test('normalizeSemiAutoState preserves dashboard state fields', () => {
       last_updated_at: '2026-03-24T00:00:00Z',
       expires_at: '2026-03-25T00:00:00Z',
       restored_from_disk: true,
+      expired: false,
+      expired_at: null,
+      conversation_id: null,
     },
     provider: { id: 'openai-default', type: 'openai', model: 'gpt-4.1' },
     ownership: { operator_id: 'alice', acquired_at: '2026-03-24T00:00:00Z' },
@@ -247,6 +265,28 @@ test('resolveSemiAutoDurabilityStatus marks restored and expiring sessions for o
   assert.equal(expiring.timeRemainingMs, 8 * 60 * 1000);
 });
 
+test('resolveSemiAutoDurabilityStatus keeps expired recovery visible without active session', () => {
+  const expired = resolveSemiAutoDurabilityStatus(
+    {
+      durability: {
+        enabled: true,
+        ttl_seconds: 60,
+        last_updated_at: '2026-03-24T00:00:00Z',
+        expires_at: null,
+        restored_from_disk: false,
+        expired: true,
+        expired_at: '2026-03-24T00:01:00Z',
+        conversation_id: 'conv-001',
+      },
+    },
+    Date.parse('2026-03-24T00:10:00Z'),
+  );
+
+  assert.equal(expired.status, 'expired');
+  assert.equal(expired.isExpired, true);
+  assert.equal(expired.conversation_id, 'conv-001');
+});
+
 test('resolveTrackedConversationId prefers pending draft before capture and preview', () => {
   assert.equal(
     resolveTrackedConversationId(
@@ -267,5 +307,13 @@ test('resolveTrackedConversationId prefers pending draft before capture and prev
       { conversation_id: 'conv-preview' },
     ),
     'conv-capture',
+  );
+});
+
+test('WecomLocalWorkerPage directs persona overrides to Session Management without inline editing', () => {
+  assert.match(wecomLocalWorkerPageSource, /\/session-management/);
+  assert.doesNotMatch(
+    wecomLocalWorkerPageSource,
+    /PersonaSelector|v-select[\s\S]{0,200}persona/i,
   );
 });

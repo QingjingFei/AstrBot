@@ -24,6 +24,13 @@
     "unclaimed": "Не занят",
     "latestAction": "Последнее действие",
     "activeConversation": "Активный диалог",
+    "umo": "Нативный UMO",
+    "persona": "Текущая Persona",
+    "personaDefault": "По умолчанию",
+    "personaOverride": "Переопределение сессии",
+    "personaConversation": "Persona диалога",
+    "sessionManagementHint": "Если для этого UMO нужен редкий persona override, используйте существующий Session Management.",
+    "openSessionManagement": "Открыть Session Management",
     "errorReason": "Причина Worker",
     "restoredState": "Восстановлено из локального хранилища",
     "expiringSoon": "Истечет через {minutes} мин"
