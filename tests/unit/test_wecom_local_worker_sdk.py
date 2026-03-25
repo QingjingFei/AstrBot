@@ -84,6 +84,67 @@ class LocalWorkerClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.reason, "worker-busy")
         self.assertEqual(ctx.exception.request_id, "req-busy")
 
+    async def test_client_can_backfill_conversation_history(self) -> None:
+        calls = []
+
+        async def request_impl(method, url, *, headers, json):
+            calls.append(
+                {
+                    "method": method,
+                    "url": url,
+                    "headers": headers,
+                    "json": json,
+                }
+            )
+            return 200, {
+                "requestId": "req-backfill",
+                "status": "ok",
+                "conversationId": "customer-001",
+                "historyBatch": {
+                    "messages": [
+                        {
+                            "messageId": "msg-001",
+                            "role": "customer",
+                            "text": "older message",
+                        }
+                    ],
+                    "hasMore": False,
+                    "scannedPages": 1,
+                },
+            }
+
+        client = LocalWorkerClient(
+            base_url="http://127.0.0.1:17831",
+            token="dev-token",
+            request_impl=request_impl,
+        )
+
+        payload = await client.backfill_conversation_history(
+            "customer-001",
+            max_scroll_pages=2,
+            page_size_hint=30,
+        )
+
+        self.assertEqual(payload["requestId"], "req-backfill")
+        self.assertEqual(
+            calls,
+            [
+                {
+                    "method": "POST",
+                    "url": "http://127.0.0.1:17831/v1/conversations:backfill-history",
+                    "headers": {
+                        "Authorization": "Bearer dev-token",
+                        "Content-Type": "application/json",
+                    },
+                    "json": {
+                        "conversationId": "customer-001",
+                        "maxScrollPages": 2,
+                        "pageSizeHint": 30,
+                    },
+                }
+            ],
+        )
+
 
 class CaptureSessionCacheTests(unittest.TestCase):
     def test_capture_session_cache_round_trip(self) -> None:

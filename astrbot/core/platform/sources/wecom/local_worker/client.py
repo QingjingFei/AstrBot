@@ -99,6 +99,24 @@ class LocalWorkerClient:
             {"conversationId": conversation_id},
         )
 
+    async def backfill_conversation_history(
+        self,
+        conversation_id: str,
+        *,
+        max_scroll_pages: int | None = None,
+        page_size_hint: int | None = None,
+    ):
+        body: dict[str, Any] = {"conversationId": conversation_id}
+        if max_scroll_pages is not None:
+            body["maxScrollPages"] = max_scroll_pages
+        if page_size_hint is not None:
+            body["pageSizeHint"] = page_size_hint
+        return await self.request(
+            "POST",
+            "/v1/conversations:backfill-history",
+            body,
+        )
+
     async def reply_in_conversation(
         self,
         *,
