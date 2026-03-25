@@ -76,7 +76,10 @@ All WeCom semi-auto endpoints now use the same application-level envelope:
 - `data.error.code` is stable for client-side branching. `data.error.details` carries per-error fields such as `field`, `provider_id`, `status_code`, `reason`, and `request_id`.
 - `data.state.ownership` shows who currently owns a pending semi-auto session, and `data.state.audit_trail` keeps the recent `pickup / edit / send / discard` actions for operator-facing tracing.
 - `data.state.provider` shows the currently resolved Chat Completion provider summary (`id / type / model`), which is useful when the Dashboard needs to surface which model is backing the manual draft flow.
+- `data.state.umo` now exposes the native AstrBot UMO bound to the active WeCom conversation. For private chats it uses the valid runtime form `wecom_aiworker:FriendMessage:<conversationId>`.
+- `data.state.persona_id / persona_source` show which persona is currently effective for that UMO, so callers can tell whether the conversation is still on the shared default persona or already has a session override.
 - `data.state.durability` summarizes whether persisted semi-auto state is enabled for this session, plus the TTL window and the latest `last_updated_at / expires_at` timestamps used for expiry cleanup.
+- When a persisted session has already been pruned by TTL cleanup, `data.state.durability.expired / expired_at / conversation_id` keeps a small recovery hint so callers can still offer a repickup action after refreshing state.
 - If a persisted capture/draft state has already been pruned by TTL cleanup, mutating endpoints now return `data.error.code = "session_expired"` so callers can explicitly repick up the conversation instead of treating it as a generic missing-state error.
 - Repeated `send` calls on the same finished session now return `data.error.code = "duplicate_send_blocked"` instead of silently racing.
 
@@ -101,7 +104,10 @@ Example success payload:
         "ttl_seconds": 86400,
         "last_updated_at": "2026-03-24T02:30:00Z",
         "expires_at": "2026-03-25T02:30:00Z",
-        "restored_from_disk": false
+        "restored_from_disk": false,
+        "expired": false,
+        "expired_at": null,
+        "conversation_id": null
       },
       "capture": {
         "conversationId": "conv-002",
@@ -115,7 +121,10 @@ Example success payload:
         "conversation_id": "conv-002",
         "context_token": "ctx-123",
         "reply_text": "Hi, let me confirm the budget and timing first."
-      }
+      },
+      "umo": "wecom_aiworker:FriendMessage:conv-002",
+      "persona_id": "sales-default",
+      "persona_source": "default"
     },
     "pending_draft": {
       "conversation_id": "conv-002",
@@ -142,6 +151,9 @@ Example error payload:
         "type": "openai",
         "model": "gpt-4.1"
       },
+      "umo": "",
+      "persona_id": "",
+      "persona_source": "",
       "capture": null,
       "capture_payload": null,
       "pending_draft": null

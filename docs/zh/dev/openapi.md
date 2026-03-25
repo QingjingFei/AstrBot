@@ -178,7 +178,10 @@ curl -N 'http://localhost:6185/api/v1/chat' \
 - `data.error.code` 用于稳定分支判断；`data.error.details` 会补充 `field`、`provider_id`、`status_code`、`reason`、`request_id` 等细节。
 - `data.state.ownership` 用来表示当前待处理半自动会话由谁持有，`data.state.audit_trail` 会保留最近的 `pickup / edit / send / discard` 轨迹，便于操作员排查。
 - `data.state.provider` 会返回当前解析到的 Chat Completion provider 摘要（`id / type / model`），方便 Dashboard 明确展示这条人工草稿链路实际使用的是哪个模型。
+- `data.state.umo` 会返回当前企微 AI Worker 会话绑定到 AstrBot 原生会话层的 UMO。私聊场景下使用合法运行时格式 `wecom_aiworker:FriendMessage:<conversationId>`。
+- `data.state.persona_id / persona_source` 会返回该 UMO 当前实际生效的人格，以及它来自共享默认人格、会话内人格还是会话级 override，方便调用方判断当前草稿走的是哪套 persona 配置。
 - `data.state.durability` 会概括当前半自动会话是否启用了持久化状态，以及 TTL 窗口和最近一次 `last_updated_at / expires_at` 时间戳，方便 Dashboard 或外部调用方判断状态是否即将过期。
+- 当持久化状态已经被 TTL 清理掉时，`data.state.durability.expired / expired_at / conversation_id` 仍会保留一小段恢复提示，方便调用方在刷新 state 后继续提供“重新接手”入口。
 - 如果持久化的 capture / draft 状态已经被 TTL 清理掉，写接口现在会返回 `data.error.code = "session_expired"`，调用方可以明确提示操作员重新接手，而不是把它当成普通的“缺少状态”错误。
 - 同一个已完成会话上的重复 `send` 会返回 `data.error.code = "duplicate_send_blocked"`，避免双击误发。
 
@@ -203,7 +206,10 @@ curl -N 'http://localhost:6185/api/v1/chat' \
         "ttl_seconds": 86400,
         "last_updated_at": "2026-03-24T02:30:00Z",
         "expires_at": "2026-03-25T02:30:00Z",
-        "restored_from_disk": false
+        "restored_from_disk": false,
+        "expired": false,
+        "expired_at": null,
+        "conversation_id": null
       },
       "capture": {
         "conversationId": "conv-002",
@@ -217,7 +223,10 @@ curl -N 'http://localhost:6185/api/v1/chat' \
         "conversation_id": "conv-002",
         "context_token": "ctx-123",
         "reply_text": "您好，我先帮您确认预算和时间安排。"
-      }
+      },
+      "umo": "wecom_aiworker:FriendMessage:conv-002",
+      "persona_id": "sales-default",
+      "persona_source": "default"
     },
     "pending_draft": {
       "conversation_id": "conv-002",
@@ -244,6 +253,9 @@ curl -N 'http://localhost:6185/api/v1/chat' \
         "type": "openai",
         "model": "gpt-4.1"
       },
+      "umo": "",
+      "persona_id": "",
+      "persona_source": "",
       "capture": null,
       "capture_payload": null,
       "pending_draft": null

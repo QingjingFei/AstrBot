@@ -7,6 +7,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OPENAPI_PATH = REPO_ROOT / "openapi.json"
 DOCS_OPENAPI_PATH = REPO_ROOT / "docs" / "public" / "openapi.json"
+DOCS_EN_PATH = REPO_ROOT / "docs" / "en" / "dev" / "openapi.md"
+DOCS_ZH_PATH = REPO_ROOT / "docs" / "zh" / "dev" / "openapi.md"
 
 SEMI_AUTO_PATHS = [
     "/api/v1/im/wecom/local-worker/semi-auto/state",
@@ -87,10 +89,21 @@ class WecomLocalWorkerOpenApiSpecTests(unittest.TestCase):
             self.assertIn(schema_name, schemas)
 
         state_properties = schemas["SemiAutoState"]["properties"]
+        self.assertIn("umo", state_properties)
+        self.assertIn("persona_id", state_properties)
+        self.assertIn("persona_source", state_properties)
         self.assertIn("provider", state_properties)
         self.assertIn("ownership", state_properties)
         self.assertIn("audit_trail", state_properties)
         self.assertIn("durability", state_properties)
+        durability_properties = schemas["SemiAutoSessionDurability"]["properties"]
+        self.assertIn("expired", durability_properties)
+        self.assertIn("expired_at", durability_properties)
+        self.assertIn("conversation_id", durability_properties)
+        self.assertEqual(
+            state_properties["durability"],
+            {"$ref": "#/components/schemas/SemiAutoSessionDurability"},
+        )
         self.assertIn(
             "session_expired",
             schemas["SemiAutoError"]["properties"]["code"]["enum"],
@@ -98,3 +111,13 @@ class WecomLocalWorkerOpenApiSpecTests(unittest.TestCase):
 
         session_request_properties = schemas["SemiAutoSessionRequest"]["properties"]
         self.assertIn("operator_id", session_request_properties)
+
+    def test_openapi_markdown_docs_cover_aiworker_umo_and_persona_state(self) -> None:
+        en_doc = DOCS_EN_PATH.read_text(encoding="utf-8")
+        zh_doc = DOCS_ZH_PATH.read_text(encoding="utf-8")
+
+        for content in (en_doc, zh_doc):
+            self.assertIn("data.state.umo", content)
+            self.assertIn("persona_id", content)
+            self.assertIn("persona_source", content)
+            self.assertIn("wecom_aiworker:FriendMessage", content)
