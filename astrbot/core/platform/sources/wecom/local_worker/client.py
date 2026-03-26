@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 from json import JSONDecodeError
 from typing import Any
@@ -23,6 +24,23 @@ def normalize_token(value: str | None) -> str:
     return trimmed
 
 
+def normalize_timeout_seconds(value: float | None) -> float:
+    raw_value = (
+        value
+        if value is not None
+        else os.environ.get("LAILE_WORKER_REQUEST_TIMEOUT_SECONDS") or 60
+    )
+    try:
+        timeout_seconds = float(raw_value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("LAILE_WORKER_REQUEST_TIMEOUT_SECONDS must be a number.") from exc
+    if timeout_seconds <= 0:
+        raise ValueError(
+            "LAILE_WORKER_REQUEST_TIMEOUT_SECONDS must be greater than 0."
+        )
+    return timeout_seconds
+
+
 class LocalWorkerRequestError(Exception):
     def __init__(
         self,
@@ -41,8 +59,8 @@ class LocalWorkerRequestError(Exception):
         self.payload = payload or {}
 
 
-async def default_request_impl(method, url, *, headers, json):
-    timeout = aiohttp.ClientTimeout(total=20)
+async def default_request_impl(method, url, *, headers, json, timeout_seconds: float = 60):
+    timeout = aiohttp.ClientTimeout(total=timeout_seconds)
     async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
         async with session.request(method, url, headers=headers, json=json) as response:
             try:
@@ -58,22 +76,42 @@ class LocalWorkerClient:
         *,
         base_url: str | None = None,
         token: str | None = None,
+        timeout_seconds: float | None = None,
         request_impl=default_request_impl,
     ) -> None:
         self.base_url = normalize_base_url(base_url)
         self.token = normalize_token(token)
-        self.request_impl = request_impl
+        self.timeout_seconds = normalize_timeout_seconds(timeout_seconds)
+        if request_impl is default_request_impl:
+            async def bound_request_impl(method, url, *, headers, json):
+                return await default_request_impl(
+                    method,
+                    url,
+                    headers=headers,
+                    json=json,
+                    timeout_seconds=self.timeout_seconds,
+                )
+
+            self.request_impl = bound_request_impl
+        else:
+            self.request_impl = request_impl
 
     async def request(self, method: str, path: str, body: dict[str, Any] | None = None):
-        status_code, payload = await self.request_impl(
-            method,
-            f"{self.base_url}{path}",
-            headers={
-                "Authorization": f"Bearer {self.token}",
-                "Content-Type": "application/json",
-            },
-            json=body,
-        )
+        try:
+            status_code, payload = await self.request_impl(
+                method,
+                f"{self.base_url}{path}",
+                headers={
+                    "Authorization": f"Bearer {self.token}",
+                    "Content-Type": "application/json",
+                },
+                json=body,
+            )
+        except asyncio.TimeoutError as exc:
+            raise LocalWorkerRequestError(
+                status_code=504,
+                reason="request-timeout",
+            ) from exc
 
         if status_code < 200 or status_code >= 300:
             raise LocalWorkerRequestError(

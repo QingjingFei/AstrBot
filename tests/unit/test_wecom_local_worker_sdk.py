@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import itertools
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -84,6 +86,24 @@ class LocalWorkerClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.reason, "worker-busy")
         self.assertEqual(ctx.exception.request_id, "req-busy")
 
+    async def test_client_raises_structured_error_for_request_timeout(self) -> None:
+        async def request_impl(method, url, *, headers, json):
+            del method, url, headers, json
+            raise asyncio.TimeoutError
+
+        client = LocalWorkerClient(
+            base_url="http://127.0.0.1:17831",
+            token="dev-token",
+            request_impl=request_impl,
+        )
+
+        with self.assertRaises(LocalWorkerRequestError) as ctx:
+            await client.scan_unread_conversations(limit=10)
+
+        self.assertEqual(ctx.exception.status_code, 504)
+        self.assertEqual(ctx.exception.reason, "request-timeout")
+        self.assertIsNone(ctx.exception.request_id)
+
     async def test_client_can_backfill_conversation_history(self) -> None:
         calls = []
 
@@ -144,6 +164,27 @@ class LocalWorkerClientTests(unittest.IsolatedAsyncioTestCase):
                 }
             ],
         )
+
+    async def test_client_reads_timeout_seconds_from_environment(self) -> None:
+        async def request_impl(method, url, *, headers, json):
+            del method, url, headers, json
+            return 200, {"status": "ok"}
+
+        original_timeout = os.environ.get("LAILE_WORKER_REQUEST_TIMEOUT_SECONDS")
+        os.environ["LAILE_WORKER_REQUEST_TIMEOUT_SECONDS"] = "75"
+        try:
+            client = LocalWorkerClient(
+                base_url="http://127.0.0.1:17831",
+                token="dev-token",
+                request_impl=request_impl,
+            )
+        finally:
+            if original_timeout is None:
+                os.environ.pop("LAILE_WORKER_REQUEST_TIMEOUT_SECONDS", None)
+            else:
+                os.environ["LAILE_WORKER_REQUEST_TIMEOUT_SECONDS"] = original_timeout
+
+        self.assertEqual(client.timeout_seconds, 75.0)
 
 
 class CaptureSessionCacheTests(unittest.TestCase):

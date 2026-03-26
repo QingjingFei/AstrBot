@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import tempfile
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 from quart import Quart, g, request
 
 from astrbot.core.platform.sources.wecom.local_worker import (
+    LocalWorkerClient,
     LocalWorkerSemiAutoSessionService,
     build_capture_session,
 )
@@ -694,6 +696,52 @@ class WecomLocalWorkerSemiAutoRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             peek_data["data"]["state"]["session_key"],
             "dashboard:wecom-local-worker:dashboard-admin",
+        )
+
+    async def test_inbox_timeout_returns_structured_local_worker_error(self) -> None:
+        module = load_route_module()
+        self.assertIsNotNone(module)
+        assert module is not None
+
+        async def request_impl(method, url, *, headers, json):
+            del method, url, headers, json
+            raise asyncio.TimeoutError
+
+        service = LocalWorkerSemiAutoSessionService(
+            client=LocalWorkerClient(
+                base_url="http://127.0.0.1:17831",
+                token="dev-token",
+                request_impl=request_impl,
+            ),
+            draft_generator=fake_draft_generator,
+        )
+        app = build_test_app(
+            route_cls=module.WecomLocalWorkerSemiAutoRoute,
+            service=service,
+            provider_manager=FakeProviderManager(provider=FakeProvider()),
+        )
+        test_client = app.test_client()
+
+        inbox_res = await test_client.post(
+            "/api/wecom/local-worker/semi-auto/inbox",
+            json={"limit": 10},
+        )
+        inbox_data = await inbox_res.get_json()
+
+        self.assertEqual(inbox_res.status_code, 200)
+        self.assertEqual(inbox_data["status"], "error")
+        self.assertEqual(inbox_data["data"]["action"], "inbox")
+        self.assertEqual(
+            inbox_data["data"]["error"]["code"],
+            "local_worker_request_failed",
+        )
+        self.assertEqual(
+            inbox_data["data"]["error"]["details"]["status_code"],
+            504,
+        )
+        self.assertEqual(
+            inbox_data["data"]["error"]["details"]["reason"],
+            "request-timeout",
         )
 
     async def test_other_dashboard_user_cannot_edit_owned_pending_draft(self) -> None:
